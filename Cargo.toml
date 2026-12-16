@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/plugin", "crates/app", "xtask"]
+exclude = ["vendor/baseview"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+authors = ["Graticule"]
+
+[workspace.dependencies]
+nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["assert_process_allocs"] }
+nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
+egui = { version = "0.31", features = ["serde"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
+atomic_float = "1"
+realfft = "3"
+rtrb = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+symphonia = { version = "0.5", features = ["all"] }
+hound = "3.5"
+chrono = "0.4"
+dirs = "5"
+rfd = "0.15"
+drag = "2"
+cpal = "0.15"
+raw-window-handle = "0.6"
+graticule_core = { path = "crates/core" }
+
+# baseview with plugin windows paced by the display refresh on Windows (see vendor/baseview/VENDORED.md).
+[patch."https://github.com/RustAudio/baseview.git"]
+baseview = { path = "vendor/baseview" }
+
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
+[profile.profiling]
+inherits = "release"
+debug = true
+strip = "none"
