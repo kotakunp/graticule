@@ -3,7 +3,7 @@
 
 use atomic_float::AtomicF32;
 use std::f64::consts::PI;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 
 pub const MAX_CHANNELS: usize = 8;
 const HIST_MIN_LUFS: f64 = -70.0;
@@ -21,6 +21,10 @@ pub struct LoudnessLog {
     momentary: Box<[AtomicF32]>,
     short_term: Box<[AtomicF32]>,
     integrated: Box<[AtomicF32]>,
+    /// Generation that wrote each slot; lets `clear` invalidate old entries without touching
+    /// the whole ring (which would not be real-time safe on the audio thread).
+    stamps: Box<[AtomicU32]>,
+    generation: AtomicU32,
     written: AtomicUsize,
 }
 
@@ -31,6 +35,12 @@ pub struct LogEntry {
     pub integrated: f32,
 }
 
+impl Default for LogEntry {
+    fn default() -> Self {
+        Self { momentary: f32::NEG_INFINITY, short_term: f32::NEG_INFINITY, integrated: f32::NEG_INFINITY }
+    }
+}
+
 impl LoudnessLog {
     fn new() -> Self {
         let mk = || (0..LOG_CAPACITY).map(|_| AtomicF32::new(f32::NEG_INFINITY)).collect();
@@ -38,24 +48,30 @@ impl LoudnessLog {
             momentary: mk(),
             short_term: mk(),
             integrated: mk(),
+            stamps: (0..LOG_CAPACITY).map(|_| AtomicU32::new(0)).collect(),
+            generation: AtomicU32::new(1),
             written: AtomicUsize::new(0),
         }
     }
 
     fn push(&self, e: LogEntry) {
+        let generation = self.generation.load(Ordering::Acquire);
         let n = self.written.load(Ordering::Relaxed);
         let i = n % LOG_CAPACITY;
         self.momentary[i].store(e.momentary, Ordering::Relaxed);
         self.short_term[i].store(e.short_term, Ordering::Relaxed);
         self.integrated[i].store(e.integrated, Ordering::Relaxed);
+        self.stamps[i].store(generation, Ordering::Release);
         self.written.store(n + 1, Ordering::Release);
     }
 
     pub fn clear(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
         self.written.store(0, Ordering::Release);
     }
 
-    /// Total number of entries ever written (entries older than `LOG_CAPACITY` are gone).
+    /// Total number of entries ever written since the last clear (entries older than
+    /// `LOG_CAPACITY` are gone).
     pub fn written(&self) -> usize {
         self.written.load(Ordering::Acquire)
     }
@@ -64,9 +80,11 @@ impl LoudnessLog {
         self.written().min(LOG_CAPACITY)
     }
 
-    /// Entry by absolute index (as counted by `written`).
-    pub fn get(&self, index: usize) -> LogEntry {
+    fn read_entry(&self, index: usize, generation: u32) -> LogEntry {
         let i = index % LOG_CAPACITY;
+        if self.stamps[i].load(Ordering::Acquire) != generation {
+            return LogEntry::default();
+        }
         LogEntry {
             momentary: self.momentary[i].load(Ordering::Relaxed),
             short_term: self.short_term[i].load(Ordering::Relaxed),
@@ -74,11 +92,24 @@ impl LoudnessLog {
         }
     }
 
+    /// Entry by absolute index (as counted by `written`).
+    pub fn get(&self, index: usize) -> LogEntry {
+        let generation = self.generation.load(Ordering::Acquire);
+        self.read_entry(index, generation)
+    }
+
     /// The newest `n` entries, oldest first.
     pub fn latest(&self, n: usize) -> Vec<LogEntry> {
-        let w = self.written();
-        let n = n.min(w.min(LOG_CAPACITY));
-        (w - n..w).map(|i| self.get(i)).collect()
+        for _ in 0..2 {
+            let generation = self.generation.load(Ordering::Acquire);
+            let w = self.written();
+            if self.generation.load(Ordering::Acquire) != generation {
+                continue;
+            }
+            let n = n.min(w.min(LOG_CAPACITY));
+            return (w - n..w).map(|i| self.read_entry(i, generation)).collect();
+        }
+        Vec::new()
     }
 }
 
@@ -132,15 +163,11 @@ impl LoudnessShared {
     }
 
     pub fn max_true_peak(&self, channels: usize) -> f32 {
-        (0..channels.clamp(1, MAX_CHANNELS))
-            .map(|c| self.true_peak[c].load(Ordering::Relaxed))
-            .fold(f32::NEG_INFINITY, f32::max)
+        (0..channels.clamp(1, MAX_CHANNELS)).map(|c| self.true_peak[c].load(Ordering::Relaxed)).fold(f32::NEG_INFINITY, f32::max)
     }
 
     pub fn max_sample_peak(&self, channels: usize) -> f32 {
-        (0..channels.clamp(1, MAX_CHANNELS))
-            .map(|c| self.sample_peak[c].load(Ordering::Relaxed))
-            .fold(f32::NEG_INFINITY, f32::max)
+        (0..channels.clamp(1, MAX_CHANNELS)).map(|c| self.sample_peak[c].load(Ordering::Relaxed)).fold(f32::NEG_INFINITY, f32::max)
     }
 
     pub fn snapshot(&self, channels: usize) -> LoudnessSnapshot {
@@ -269,14 +296,7 @@ impl Biquad64 {
         let q = 0.5003270373238773;
         let k = (PI * f0 / sample_rate).tan();
         let a0 = 1.0 + k / q + k * k;
-        Self {
-            b0: 1.0,
-            b1: -2.0,
-            b2: 1.0,
-            a1: 2.0 * (k * k - 1.0) / a0,
-            a2: (1.0 - k / q + k * k) / a0,
-            ..Default::default()
-        }
+        Self { b0: 1.0, b1: -2.0, b2: 1.0, a1: 2.0 * (k * k - 1.0) / a0, a2: (1.0 - k / q + k * k) / a0, ..Default::default() }
     }
 
     #[inline]
@@ -297,10 +317,7 @@ pub struct Histogram {
 
 impl Histogram {
     fn new() -> Box<Self> {
-        Box::new(Self {
-            counts: [0; HIST_BINS],
-            energy: [0.0; HIST_BINS],
-        })
+        Box::new(Self { counts: [0; HIST_BINS], energy: [0.0; HIST_BINS] })
     }
 
     fn clear(&mut self) {
@@ -380,10 +397,7 @@ impl Histogram {
 
     /// Short-term loudness distribution as (LUFS, count) pairs with non-zero counts.
     pub fn distribution(&self) -> Vec<(f32, u32)> {
-        (0..HIST_BINS)
-            .filter(|&b| self.counts[b] > 0)
-            .map(|b| ((HIST_MIN_LUFS + b as f64 * HIST_STEP) as f32, self.counts[b]))
-            .collect()
+        (0..HIST_BINS).filter(|&b| self.counts[b] > 0).map(|b| ((HIST_MIN_LUFS + b as f64 * HIST_STEP) as f32, self.counts[b])).collect()
     }
 }
 
@@ -411,10 +425,7 @@ impl TruePeak {
                 *c /= sum;
             }
         }
-        Self {
-            coeffs,
-            history: [[0.0; TP_TAPS]; MAX_CHANNELS],
-        }
+        Self { coeffs, history: [[0.0; TP_TAPS]; MAX_CHANNELS] }
     }
 
     #[inline]
@@ -583,24 +594,14 @@ impl LoudnessMeter {
         shared.range.store(self.short_term_hist.range() as f32, Ordering::Relaxed);
         shared.momentary_max.store(self.momentary_max as f32, Ordering::Relaxed);
         shared.short_term_max.store(self.short_term_max as f32, Ordering::Relaxed);
-        shared
-            .measured_s
-            .store(self.measured_blocks as f32 * 0.1, Ordering::Relaxed);
+        shared.measured_s.store(self.measured_blocks as f32 * 0.1, Ordering::Relaxed);
         for ch in 0..MAX_CHANNELS {
-            let (tp, sp) = if ch < self.channels {
-                (self.true_peak_max[ch], self.sample_peak_max[ch])
-            } else {
-                (0.0, 0.0)
-            };
+            let (tp, sp) = if ch < self.channels { (self.true_peak_max[ch], self.sample_peak_max[ch]) } else { (0.0, 0.0) };
             shared.true_peak[ch].store(crate::util::gain_to_db(tp).max(-200.0), Ordering::Relaxed);
             shared.sample_peak[ch].store(crate::util::gain_to_db(sp).max(-200.0), Ordering::Relaxed);
         }
         if accumulate {
-            shared.log.push(LogEntry {
-                momentary: momentary as f32,
-                short_term: short_term as f32,
-                integrated: integrated as f32,
-            });
+            shared.log.push(LogEntry { momentary: momentary as f32, short_term: short_term as f32, integrated: integrated as f32 });
         }
     }
 }
@@ -706,5 +707,29 @@ mod tests {
         let i = shared.integrated.load(Ordering::Relaxed);
         assert!((i + 30.0).abs() < 0.2, "integrated {i}");
         assert!(shared.log.written() > 40 && shared.log.written() < 52);
+    }
+
+    #[test]
+    fn log_clear_invalidates_old_entries() {
+        let log = LoudnessLog::new();
+        for i in 0..500 {
+            log.push(LogEntry { momentary: i as f32, short_term: i as f32 + 0.5, integrated: i as f32 + 1.0 });
+        }
+        assert_eq!(log.latest(3).len(), 3);
+        assert_eq!(log.latest(3)[2].momentary, 499.0);
+        log.clear();
+        assert_eq!(log.written(), 0);
+        assert_eq!(log.available(), 0);
+        assert!(log.latest(10).is_empty());
+        // Old ring slots must not reappear through index access.
+        assert!(log.get(0).momentary.is_infinite());
+        assert!(log.get(499).momentary.is_infinite());
+        log.push(LogEntry { momentary: -20.0, short_term: -21.0, integrated: -22.0 });
+        log.push(LogEntry { momentary: -23.0, short_term: -24.0, integrated: -25.0 });
+        let latest = log.latest(LOG_CAPACITY);
+        assert_eq!(latest.len(), 2);
+        assert_eq!(latest[0].momentary, -20.0);
+        assert_eq!(latest[1].momentary, -23.0);
+        assert!(log.get(2).momentary.is_infinite());
     }
 }

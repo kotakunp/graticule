@@ -57,10 +57,7 @@ pub fn set_window_opacity(handle: raw_window_handle::RawWindowHandle, opacity: f
 }
 
 pub fn screenshots_dir() -> PathBuf {
-    dirs::picture_dir()
-        .or_else(dirs::home_dir)
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("Graticule")
+    dirs::picture_dir().or_else(dirs::home_dir).unwrap_or_else(|| PathBuf::from(".")).join("Graticule")
 }
 
 fn exe_path() -> Result<PathBuf, String> {
@@ -87,11 +84,7 @@ fn entry_name(profile: &str) -> String {
 fn reg(args: &[&str]) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let out = std::process::Command::new("reg")
-        .args(args)
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
+    let out = std::process::Command::new("reg").args(args).creation_flags(CREATE_NO_WINDOW).output().map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -110,7 +103,8 @@ fn launch_agent(profile: &str) -> Option<PathBuf> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn autostart_file(profile: &str) -> Option<PathBuf> {
-    let name = if profile == "default" { "graticule.desktop".to_owned() } else { format!("graticule-{}.desktop", profile.replace(' ', "-")) };
+    let name =
+        if profile == "default" { "graticule.desktop".to_owned() } else { format!("graticule-{}.desktop", profile.replace(' ', "-")) };
     Some(dirs::config_dir()?.join("autostart").join(name))
 }
 
@@ -153,11 +147,12 @@ pub fn set_autostart(profile: &str, on: bool) -> Result<(), String> {
             for a in &args {
                 prog.push_str(&format!("<string>{a}</string>"));
             }
-            let label = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let label = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "graticule".to_owned());
             let plist = format!(
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>{label}</string><key>ProgramArguments</key><array>{prog}</array><key>RunAtLoad</key><true/></dict></plist>\n"
             );
-            std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+            let parent = path.parent().ok_or("No LaunchAgents folder")?;
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             std::fs::write(&path, plist).map_err(|e| e.to_string())
         } else {
             std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) })
@@ -171,8 +166,10 @@ pub fn set_autostart(profile: &str, on: bool) -> Result<(), String> {
             for a in &args {
                 exec.push_str(&format!(" \"{a}\""));
             }
-            let entry = format!("[Desktop Entry]\nType=Application\nName={}\nExec={exec}\nX-GNOME-Autostart-enabled=true\n", entry_name(profile));
-            std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+            let entry =
+                format!("[Desktop Entry]\nType=Application\nName={}\nExec={exec}\nX-GNOME-Autostart-enabled=true\n", entry_name(profile));
+            let parent = path.parent().ok_or("No autostart folder")?;
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             std::fs::write(&path, entry).map_err(|e| e.to_string())
         } else {
             std::fs::remove_file(&path).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) })
@@ -183,10 +180,5 @@ pub fn set_autostart(profile: &str, on: bool) -> Result<(), String> {
 /// Starts another app window with its own profile.
 pub fn spawn_window(profile: &str) -> Result<(), String> {
     let exe = exe_path()?;
-    std::process::Command::new(exe)
-        .arg("--config")
-        .arg(profile)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    std::process::Command::new(exe).arg("--config").arg(profile).spawn().map(|_| ()).map_err(|e| e.to_string())
 }

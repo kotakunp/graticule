@@ -4,13 +4,13 @@ use crate::audio::{Audio, DeviceLists};
 use crate::config::{next_free_profile, AppConfig, SourceKind};
 use crate::platform;
 use eframe::egui::{
-    self, vec2, Color32, CursorIcon, Key, ResizeDirection, RichText, Ui, ViewportBuilder, ViewportClass,
-    ViewportCommand, ViewportId, WindowLevel,
+    self, vec2, Color32, CursorIcon, Key, ResizeDirection, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId,
+    WindowLevel,
 };
 use graticule_core::settings::{ModuleKind, VizSettings};
 use graticule_core::testsignal::TestSignal;
 use graticule_core::tools::{dragout, png, presets};
-use graticule_core::ui::{EnvInfo, HostKind, HostRequest, HostUi, Viz};
+use graticule_core::ui::{EnvInfo, HostCapability, HostKind, HostRequest, HostUi, Viz};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -63,15 +63,12 @@ impl AppHost<'_> {
             }
         } else {
             let selected = slot.clone().unwrap_or_else(|| default_label.clone());
-            egui::ComboBox::from_id_salt("mb-app-device")
-                .width(320.0)
-                .selected_text(short(&selected, 52))
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(slot, None, default_label.clone());
-                    for name in list {
-                        ui.selectable_value(slot, Some(name.clone()), name);
-                    }
-                });
+            egui::ComboBox::from_id_salt("mb-app-device").width(320.0).selected_text(short(&selected, 52)).show_ui(ui, |ui| {
+                ui.selectable_value(slot, None, default_label.clone());
+                for name in list {
+                    ui.selectable_value(slot, Some(name.clone()), name);
+                }
+            });
         }
     }
 
@@ -89,9 +86,7 @@ impl AppHost<'_> {
         }
         if streams.is_empty() {
             ui.label(
-                RichText::new("No streams yet. Add \"Graticule Server\" to a track in your DAW and enable streaming.")
-                    .weak()
-                    .size(11.0),
+                RichText::new("No streams yet. Add \"Graticule Server\" to a track in your DAW and enable streaming.").weak().size(11.0),
             );
         }
     }
@@ -104,6 +99,10 @@ impl AppHost<'_> {
 }
 
 impl HostUi for AppHost<'_> {
+    fn supports(&self, capability: HostCapability) -> bool {
+        matches!(capability, HostCapability::Fullscreen | HostCapability::Screenshot | HostCapability::AlwaysOnTop)
+    }
+
     fn toolbar(&mut self, ui: &mut Ui) {
         // The toolbar fills right to left; drop the extras when the window is narrow.
         let room = ui.available_width();
@@ -123,7 +122,9 @@ impl HostUi for AppHost<'_> {
         }
         let chars = ((ui.available_width() - 20.0) / 7.0).clamp(4.0, 22.0) as usize;
         let label = match self.cfg_source.kind {
-            SourceKind::System | SourceKind::Input => self.audio.device().map(|d| short(d, chars)).unwrap_or_else(|| self.cfg_source.kind.label().to_owned()),
+            SourceKind::System | SourceKind::Input => {
+                self.audio.device().map(|d| short(d, chars)).unwrap_or_else(|| self.cfg_source.kind.label().to_owned())
+            }
             SourceKind::Server => "Audio Server".to_owned(),
             SourceKind::Test => "Test signal".to_owned(),
         };
@@ -215,14 +216,11 @@ impl AppHost<'_> {
                 );
             }
             SourceKind::Test => {
-                egui::ComboBox::from_id_salt("mb-app-test")
-                    .width(240.0)
-                    .selected_text(self.cfg_source.test.label())
-                    .show_ui(ui, |ui| {
-                        for &t in TestSignal::ALL {
-                            ui.selectable_value(&mut self.cfg_source.test, t, t.label());
-                        }
-                    });
+                egui::ComboBox::from_id_salt("mb-app-test").width(240.0).selected_text(self.cfg_source.test.label()).show_ui(ui, |ui| {
+                    for &t in TestSignal::ALL {
+                        ui.selectable_value(&mut self.cfg_source.test, t, t.label());
+                    }
+                });
                 note(ui, "Built-in signals for trying layouts and checking meter calibration.");
             }
         }
@@ -307,6 +305,11 @@ struct Applied {
 pub struct GraticuleApp {
     viz: Viz,
     cfg: AppConfig,
+    /// Persisted profile contents without session-only command-line overrides.
+    base: AppConfig,
+    /// Effective settings at startup (after command-line overrides); used for the session diff.
+    effective: AppConfig,
+    /// Last configuration snapshot accepted by `save` (for dirty detection).
     saved: AppConfig,
     profile: String,
     audio: Audio,
@@ -330,8 +333,17 @@ pub struct Snapshot {
     saved: bool,
 }
 
+fn encode_png(image: &egui::ColorImage) -> Vec<u8> {
+    let mut rgba = Vec::with_capacity(image.pixels.len() * 4);
+    for p in &image.pixels {
+        let [r, g, b, a] = p.to_srgba_unmultiplied();
+        rgba.extend_from_slice(&[r, g, b, a]);
+    }
+    png::encode_rgba(image.size[0], image.size[1], &rgba)
+}
+
 fn write_png(path: &std::path::Path, image: &egui::ColorImage) {
-    if let Err(e) = std::fs::write(path, png::encode_image(image)) {
+    if let Err(e) = std::fs::write(path, encode_png(image)) {
         platform::attach_console();
         eprintln!("Could not write {}: {e}", path.display());
     }
@@ -351,11 +363,13 @@ fn screenshot_events(ctx: &egui::Context) -> Vec<Arc<egui::ColorImage>> {
 }
 
 impl GraticuleApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, cfg: AppConfig, profile: String, toasts: Vec<String>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, base: AppConfig, cfg: AppConfig, profile: String, toasts: Vec<String>) -> Self {
         let handle = cc.window_handle().ok().map(|h| h.as_raw());
         Self {
             viz: Viz::new(),
             saved: cfg.clone(),
+            effective: cfg.clone(),
+            base,
             cfg,
             profile,
             audio: Audio::new(),
@@ -375,12 +389,7 @@ impl GraticuleApp {
 
     /// Saves one PNG of the window after `delay` and closes the app (`--snapshot`).
     pub fn snapshot_and_exit(&mut self, path: std::path::PathBuf, delay: Duration) {
-        self.snapshot = Some(Snapshot {
-            path,
-            at: Instant::now() + delay,
-            requested: false,
-            saved: false,
-        });
+        self.snapshot = Some(Snapshot { path, at: Instant::now() + delay, requested: false, saved: false });
     }
 
     /// Windows opened by the app don't take keyboard focus (`--background`).
@@ -403,8 +412,13 @@ impl GraticuleApp {
     }
 
     fn save(&mut self) {
-        match self.cfg.save(&self.profile) {
-            Ok(()) => self.saved = self.cfg.clone(),
+        let persist = crate::config::merge_session(&self.base, &self.effective, &self.cfg);
+        match persist.save(&self.profile) {
+            Ok(()) => {
+                self.base = persist;
+                self.effective = self.cfg.clone();
+                self.saved = self.cfg.clone();
+            }
             Err(e) => self.viz.toast(format!("Could not save settings: {e}")),
         }
         self.last_save = Instant::now();
@@ -440,9 +454,7 @@ impl GraticuleApp {
             let dir = platform::screenshots_dir();
             let name = format!("Graticule {}.png", chrono::Local::now().format("%Y-%m-%d %H-%M-%S"));
             let path = dir.join(name);
-            let result = std::fs::create_dir_all(&dir)
-                .and_then(|_| std::fs::write(&path, png::encode_image(&image)))
-                .map_err(|e| e.to_string());
+            let result = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, encode_png(&image))).map_err(|e| e.to_string());
             ctx.copy_image((*image).clone());
             match result {
                 Ok(()) => self.viz.toast(format!("Screenshot saved to {} and copied", path.display())),
@@ -541,11 +553,11 @@ impl GraticuleApp {
     }
 
     fn popouts(&mut self, ctx: &egui::Context, src: &Arc<graticule_core::tap::SourceShared>, env: &EnvInfo) {
-        let modules = self.cfg.settings.layout.popped_out.clone();
         let on_top = self.cfg.window.popouts_on_top || self.cfg.window.always_on_top;
         let level = if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal };
-        let mut closed: Vec<ModuleKind> = Vec::new();
-        for m in modules {
+        let mut i = 0;
+        while i < self.cfg.settings.layout.popped_out.len() {
+            let m = self.cfg.settings.layout.popped_out[i];
             let id = popout_id(m);
             let builder = ViewportBuilder::default()
                 .with_active(!self.background)
@@ -556,8 +568,9 @@ impl GraticuleApp {
                 .with_transparent(true);
             let viz = &mut self.viz;
             let s = &mut self.cfg.settings;
+            let mut closed = false;
             ctx.show_viewport_immediate(id, builder, |ctx, class| {
-                let pal = viz.pal(&s.theme);
+                let pal = viz.pal(&s.theme).with_background_alpha(env.background_alpha);
                 let mut draw = |ui: &mut Ui| {
                     let rect = ui.max_rect();
                     ui.painter().rect_filled(rect, 0.0, pal.bg);
@@ -568,21 +581,23 @@ impl GraticuleApp {
                     let mut open = true;
                     egui::Window::new(m.label()).open(&mut open).default_size(vec2(420.0, 300.0)).show(ctx, |ui| draw(ui));
                     if !open {
-                        closed.push(m);
+                        closed = true;
                     }
                 } else {
                     egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| draw(ui));
                     if ctx.input(|i| i.key_pressed(Key::Escape)) {
-                        closed.push(m);
+                        closed = true;
                     }
                 }
                 if ctx.input(|i| i.viewport().close_requested()) {
-                    closed.push(m);
+                    closed = true;
                 }
             });
-        }
-        if !closed.is_empty() {
-            self.cfg.settings.layout.popped_out.retain(|m| !closed.contains(m));
+            if closed {
+                self.cfg.settings.layout.popped_out.retain(|&x| x != m);
+            } else {
+                i += 1;
+            }
         }
     }
 
@@ -600,12 +615,6 @@ impl GraticuleApp {
 
 fn popout_id(m: ModuleKind) -> ViewportId {
     ViewportId::from_hash_of(("graticule-popout", m as u8))
-}
-
-fn with_alpha(c: Color32, alpha: f32) -> Color32 {
-    let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let [r, g, b, _] = c.to_srgba_unmultiplied();
-    Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
 impl eframe::App for GraticuleApp {
@@ -633,19 +642,9 @@ impl eframe::App for GraticuleApp {
             native_popouts: true,
             source_label: self.audio.label.clone(),
             plugin_name: "Graticule".to_owned(),
+            background_alpha: self.cfg.window.background_alpha,
         };
         let src = self.audio.src.clone();
-
-        // Background transparency is applied to a temporary copy of the theme colors so the
-        // saved theme stays untouched.
-        let alpha = self.cfg.window.background_alpha;
-        let original = (self.cfg.settings.theme.background, self.cfg.settings.theme.panel);
-        let tinted = (with_alpha(original.0, alpha), with_alpha(original.1, alpha.max(0.35)));
-        let tint = alpha < 0.999;
-        if tint {
-            self.cfg.settings.theme.background = tinted.0;
-            self.cfg.settings.theme.panel = tinted.1;
-        }
 
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
             let mut host = AppHost {
@@ -661,16 +660,6 @@ impl eframe::App for GraticuleApp {
             self.viz.ui(ui, &mut self.cfg.settings, &src, &env, &mut host);
         });
         self.popouts(ctx, &src, &env);
-
-        if tint {
-            let t = &mut self.cfg.settings.theme;
-            if t.background == tinted.0 {
-                t.background = original.0;
-            }
-            if t.panel == tinted.1 {
-                t.panel = original.1;
-            }
-        }
 
         for req in self.viz.take_host_requests() {
             actions.push(match req {
@@ -722,7 +711,7 @@ impl eframe::App for GraticuleApp {
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if self.cfg != self.saved {
-            let _ = self.cfg.save(&self.profile);
+            self.save();
         }
     }
 }

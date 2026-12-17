@@ -3,7 +3,7 @@
 
 use graticule_core::net::{ServerStream, ServerTarget, DEFAULT_SERVER_PORT};
 use graticule_core::registry::{self, PeerShared};
-use graticule_core::settings::{LayoutKind, ModuleKind, VizSettings};
+use graticule_core::settings::{ModuleKind, VizSettings};
 use graticule_core::tap::{AudioTap, SourceShared, TransportInfo};
 use graticule_core::tools::presets;
 use nih_plug::prelude::*;
@@ -13,8 +13,6 @@ use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, RwLock};
 
-#[cfg(feature = "demo")]
-mod demo;
 mod editor;
 
 /// Compile-time description of one plugin in the suite.
@@ -44,26 +42,97 @@ macro_rules! variant {
     };
 }
 
-variant!(Full, "Graticule", "com.graticule.graticule", b"GraticuleFullPlg",
-    "Spectrum, spectrogram, waveform, oscilloscope, stereo, loudness, VU/PPM and tuner in one window", None, (1120, 660));
-variant!(SpectrumOnly, "Graticule Spectrum", "com.graticule.spectrum", b"GraticuleSpecPlg",
-    "Spectrum analyzer with RTA bars, targets and band listening", Some(ModuleKind::Spectrum), (760, 400));
-variant!(SpectrogramOnly, "Graticule Spectrogram", "com.graticule.spectrogram", b"GraticuleSpecGrm",
-    "Scrolling spectrogram", Some(ModuleKind::Spectrogram), (760, 400));
-variant!(WaveformOnly, "Graticule Waveform", "com.graticule.waveform", b"GraticuleWavefrm",
-    "Multi-band scrolling or bar-synced waveform", Some(ModuleKind::Waveform), (820, 300));
-variant!(ScopeOnly, "Graticule Oscilloscope", "com.graticule.oscilloscope", b"GraticuleOscillo",
-    "Pitch-tracking and beat-synced oscilloscope", Some(ModuleKind::Oscilloscope), (640, 360));
-variant!(StereoOnly, "Graticule Stereo", "com.graticule.stereo", b"GraticuleStereoM",
-    "Goniometer, polar level and correlation meters", Some(ModuleKind::Stereometer), (400, 440));
-variant!(LoudnessOnly, "Graticule Loudness", "com.graticule.loudness", b"GraticuleLoudMtr",
-    "EBU R128 / BS.1770 loudness, true peak, RMS and K-system meters", Some(ModuleKind::Loudness), (320, 480));
-variant!(VuOnly, "Graticule VU", "com.graticule.vu", b"GraticuleVuMeter",
-    "Analog VU and PPM (BBC, EBU, DIN, Nordic) meters", Some(ModuleKind::Vu), (540, 300));
-variant!(TunerOnly, "Graticule Tuner", "com.graticule.tuner", b"GraticuleTunePlg",
-    "Chromatic tuner with strobe and pitch history", Some(ModuleKind::Tuner), (440, 340));
-variant!(ServerPlugin, "Graticule Audio Server", "com.graticule.server", b"GraticuleAudSrvr",
-    "Streams audio to the Graticule standalone app (on this computer or over the network)", Some(ModuleKind::Loudness), (340, 460), server = true);
+variant!(
+    Full,
+    "Graticule",
+    "com.graticule.graticule",
+    b"GraticuleFullPlg",
+    "Spectrum, spectrogram, waveform, oscilloscope, stereo, loudness, VU/PPM and tuner in one window",
+    None,
+    (1120, 660)
+);
+variant!(
+    SpectrumOnly,
+    "Graticule Spectrum",
+    "com.graticule.spectrum",
+    b"GraticuleSpecPlg",
+    "Spectrum analyzer with RTA bars, targets and band listening",
+    Some(ModuleKind::Spectrum),
+    (760, 400)
+);
+variant!(
+    SpectrogramOnly,
+    "Graticule Spectrogram",
+    "com.graticule.spectrogram",
+    b"GraticuleSpecGrm",
+    "Scrolling spectrogram",
+    Some(ModuleKind::Spectrogram),
+    (760, 400)
+);
+variant!(
+    WaveformOnly,
+    "Graticule Waveform",
+    "com.graticule.waveform",
+    b"GraticuleWavefrm",
+    "Multi-band scrolling or bar-synced waveform",
+    Some(ModuleKind::Waveform),
+    (820, 300)
+);
+variant!(
+    ScopeOnly,
+    "Graticule Oscilloscope",
+    "com.graticule.oscilloscope",
+    b"GraticuleOscillo",
+    "Pitch-tracking and beat-synced oscilloscope",
+    Some(ModuleKind::Oscilloscope),
+    (640, 360)
+);
+variant!(
+    StereoOnly,
+    "Graticule Stereo",
+    "com.graticule.stereo",
+    b"GraticuleStereoM",
+    "Goniometer, polar level and correlation meters",
+    Some(ModuleKind::Stereometer),
+    (400, 440)
+);
+variant!(
+    LoudnessOnly,
+    "Graticule Loudness",
+    "com.graticule.loudness",
+    b"GraticuleLoudMtr",
+    "EBU R128 / BS.1770 loudness, true peak, RMS and K-system meters",
+    Some(ModuleKind::Loudness),
+    (320, 480)
+);
+variant!(
+    VuOnly,
+    "Graticule VU",
+    "com.graticule.vu",
+    b"GraticuleVuMeter",
+    "Analog VU and PPM (BBC, EBU, DIN, Nordic) meters",
+    Some(ModuleKind::Vu),
+    (540, 300)
+);
+variant!(
+    TunerOnly,
+    "Graticule Tuner",
+    "com.graticule.tuner",
+    b"GraticuleTunePlg",
+    "Chromatic tuner with strobe and pitch history",
+    Some(ModuleKind::Tuner),
+    (440, 340)
+);
+variant!(
+    ServerPlugin,
+    "Graticule Audio Server",
+    "com.graticule.server",
+    b"GraticuleAudSrvr",
+    "Streams audio to the Graticule standalone app (on this computer or over the network)",
+    Some(ModuleKind::Loudness),
+    (340, 460),
+    server = true
+);
 
 /// Settings of the Audio Server plugin.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -77,12 +146,7 @@ pub struct ServerConfig {
 
 impl Default for ServerConfig {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            host: "127.0.0.1".into(),
-            port: DEFAULT_SERVER_PORT,
-            name: String::new(),
-        }
+        Self { enabled: true, host: "127.0.0.1".into(), port: DEFAULT_SERVER_PORT, name: String::new() }
     }
 }
 
@@ -122,24 +186,25 @@ pub struct GraticuleParams {
 }
 
 fn initial_settings(module: Option<ModuleKind>) -> VizSettings {
-    let mut s = presets::default_settings();
-    if let Some(m) = module {
-        s.layout.kind = LayoutKind::Single;
-        s.layout.single = m;
-        s.layout.popped_out.clear();
-        // Small single-meter windows: the toolbar appears when hovering the top edge.
-        s.general.show_toolbar = false;
+    match module {
+        Some(m) => {
+            let mut s = VizSettings::single(m);
+            s.layout.popped_out.clear();
+            // Small single-meter windows: the toolbar appears when hovering the top edge.
+            s.general.show_toolbar = false;
+            s
+        }
+        None => presets::default_settings(),
     }
-    s
 }
+
+pub(crate) use graticule_core::lock;
 
 pub struct Graticule<V: Variant> {
     params: Arc<GraticuleParams>,
     shared: Arc<Shared>,
     tap: AudioTap,
     channels: usize,
-    #[cfg(feature = "demo")]
-    demo: demo::DemoSignal,
     _variant: PhantomData<V>,
 }
 
@@ -154,16 +219,9 @@ impl<V: Variant> Default for Graticule<V> {
                 settings: Arc::new(RwLock::new(initial_settings(V::MODULE))),
                 server: Arc::new(RwLock::new(ServerConfig::default())),
             }),
-            shared: Arc::new(Shared {
-                src,
-                peer,
-                net: Mutex::new(NetSlot::default()),
-                server: Mutex::new(None),
-            }),
+            shared: Arc::new(Shared { src, peer, net: Mutex::new(NetSlot::default()), server: Mutex::new(None) }),
             tap,
             channels: 2,
-            #[cfg(feature = "demo")]
-            demo: demo::DemoSignal::new(),
             _variant: PhantomData,
         }
     }
@@ -201,8 +259,8 @@ const MONO_AUX: &[NonZeroU32] = &[new_nonzero_u32(1)];
 impl<V: Variant> Plugin for Graticule<V> {
     const NAME: &'static str = V::NAME;
     const VENDOR: &'static str = "Graticule";
-    const URL: &'static str = "https://github.com/graticule/graticule";
-    const EMAIL: &'static str = "info@graticule.invalid";
+    const URL: &'static str = "https://github.com/kotakunp/graticule";
+    const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
@@ -237,7 +295,7 @@ impl<V: Variant> Plugin for Graticule<V> {
         }
         if V::SERVER {
             let cfg = self.params.server.read().map(|c| c.clone()).unwrap_or_default();
-            let mut server = self.shared.server.lock().unwrap();
+            let mut server = lock(&self.shared.server);
             if cfg.enabled && server.is_none() {
                 let (stream, producer) = ServerStream::start(self.shared.src.clone(), cfg.target(&self.shared.peer.name()));
                 self.tap.set_net(Some(producer));
@@ -258,10 +316,7 @@ impl<V: Variant> Plugin for Graticule<V> {
             playing: t.playing,
             tempo: t.tempo.unwrap_or(120.0),
             beat_pos: t.pos_beats(),
-            time_sig: (
-                t.time_sig_numerator.unwrap_or(4).max(1) as u32,
-                t.time_sig_denominator.unwrap_or(4).max(1) as u32,
-            ),
+            time_sig: (t.time_sig_numerator.unwrap_or(4).max(1) as u32, t.time_sig_denominator.unwrap_or(4).max(1) as u32),
         });
         if V::SERVER {
             if let Ok(mut slot) = self.shared.net.try_lock() {
@@ -278,23 +333,6 @@ impl<V: Variant> Plugin for Graticule<V> {
             }
         }
         self.shared.src.gui_open.store(self.params.editor_state.is_open(), Ordering::Relaxed);
-
-        #[cfg(feature = "demo")]
-        {
-            let sr = self.shared.src.sample_rate();
-            for mut frame in buffer.iter_samples() {
-                let [l, r] = self.demo.next(sr);
-                let n = frame.len();
-                for (ch, sample) in frame.iter_mut().enumerate() {
-                    *sample = match (n, ch) {
-                        (1, _) => 0.5 * (l + r),
-                        (_, 0) => l,
-                        (_, 1) => r,
-                        _ => 0.25 * (l + r),
-                    };
-                }
-            }
-        }
 
         {
             let n = buffer.samples();
@@ -357,3 +395,52 @@ nih_export_vst3!(
     Graticule<TunerOnly>,
     Graticule<ServerPlugin>
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use graticule_core::settings::LayoutKind;
+
+    #[test]
+    fn full_suite_uses_the_default_layout_settings() {
+        let s = initial_settings(None);
+        assert_eq!(s, presets::default_settings());
+        assert!(s.general.show_toolbar);
+    }
+
+    #[test]
+    fn single_meter_plugin_clears_popouts_and_hides_toolbar() {
+        let mut expected = VizSettings::single(ModuleKind::Tuner);
+        expected.layout.popped_out.clear();
+        expected.general.show_toolbar = false;
+        let s = initial_settings(Some(ModuleKind::Tuner));
+        assert_eq!(s, expected);
+        assert_eq!(s.layout.kind, LayoutKind::Single);
+        assert_eq!(s.layout.single, ModuleKind::Tuner);
+        assert!(s.layout.popped_out.is_empty());
+        assert!(!s.general.show_toolbar);
+    }
+
+    #[test]
+    fn server_target_trims_and_falls_back_to_peer_name() {
+        let cfg = ServerConfig { enabled: true, host: "  10.0.0.5 ".into(), port: 50000, name: "   ".into() };
+        let t = cfg.target("Max Drums");
+        assert_eq!(t.host, "10.0.0.5");
+        assert_eq!(t.port, 50000);
+        assert_eq!(t.name, "Max Drums");
+
+        let cfg = ServerConfig { name: "  Bass Bus ".into(), ..ServerConfig::default() };
+        let t = cfg.target("ignored");
+        assert_eq!(t.host, "127.0.0.1");
+        assert_eq!(t.port, DEFAULT_SERVER_PORT);
+        assert_eq!(t.name, "Bass Bus");
+    }
+
+    #[test]
+    fn peer_name_prefers_instance_name() {
+        let mut s = VizSettings::default();
+        assert_eq!(peer_name(&s, "Graticule Loudness", 7), "Graticule Loudness 7");
+        s.general.instance_name = "  Master ".into();
+        assert_eq!(peer_name(&s, "Graticule Loudness", 7), "Master");
+    }
+}

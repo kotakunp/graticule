@@ -89,6 +89,16 @@ impl Pal {
         }
     }
 
+    /// Tints the window background and panels for the standalone app's opacity setting without
+    /// touching the persisted theme.
+    pub fn with_background_alpha(mut self, alpha: f32) -> Self {
+        if alpha < 0.999 {
+            self.bg = with_alpha(self.bg, alpha);
+            self.panel = with_alpha(self.panel, alpha.max(0.35));
+        }
+        self
+    }
+
     pub fn signal_color(&self, sig: crate::settings::Signal) -> Color32 {
         use crate::settings::Signal;
         match sig {
@@ -239,7 +249,11 @@ fn brushed(p: &Painter, r: Rect, strength: f32) {
     while y < r.bottom() {
         let h = (i.wrapping_mul(2654435761) >> 7) % 100;
         let a = 0.012 + h as f32 / 100.0 * 0.03;
-        let c = if h % 3 == 0 { Color32::from_black_alpha((a * 255.0 * strength) as u8) } else { Color32::from_white_alpha((a * 120.0 * strength) as u8) };
+        let c = if h.is_multiple_of(3) {
+            Color32::from_black_alpha((a * 255.0 * strength) as u8)
+        } else {
+            Color32::from_white_alpha((a * 120.0 * strength) as u8)
+        };
         add_rect(&mut m, Rect::from_min_max(pos2(r.left(), y), pos2(r.right(), (y + 1.0).min(r.bottom()))), c);
         y += 1.0 + (h % 2) as f32;
         i += 1;
@@ -260,8 +274,20 @@ pub fn background(p: &Painter, r: Rect, pal: &Pal) {
     p.rect_filled(r, 0.0, pal.bg);
     match pal.look.backdrop {
         Backdrop::Glow => {
-            radial(p, r.left_top() + vec2(r.width() * 0.18, 0.0), vec2(r.width() * 0.55, r.height() * 0.85), fade(pal.primary, 0.10), fade(pal.primary, 0.0));
-            radial(p, r.right_bottom() - vec2(r.width() * 0.12, 0.0), vec2(r.width() * 0.5, r.height() * 0.7), fade(pal.tertiary, 0.06), fade(pal.tertiary, 0.0));
+            radial(
+                p,
+                r.left_top() + vec2(r.width() * 0.18, 0.0),
+                vec2(r.width() * 0.55, r.height() * 0.85),
+                fade(pal.primary, 0.10),
+                fade(pal.primary, 0.0),
+            );
+            radial(
+                p,
+                r.right_bottom() - vec2(r.width() * 0.12, 0.0),
+                vec2(r.width() * 0.5, r.height() * 0.7),
+                fade(pal.tertiary, 0.06),
+                fade(pal.tertiary, 0.0),
+            );
         }
         Backdrop::Vignette => {
             radial(p, r.center(), vec2(r.width() * 0.7, r.height() * 0.8), fade(pal.primary, 0.03), fade(pal.primary, 0.0));
@@ -315,27 +341,45 @@ pub fn panel(p: &Painter, rect: Rect, pal: &Pal) {
             let shadow = egui::epaint::Shadow { offset: [0, 6], blur: 22, spread: 0, color: Color32::from_black_alpha(120) };
             p.add(shadow.as_shape(rect, cr));
             p.rect_filled(rect, cr, shade(pal.panel, 0.025));
-            let sheen = Rect::from_min_max(pos2(rect.left() + 1.0, rect.top() + pal.rounding.min(rect.height() * 0.3)), pos2(rect.right() - 1.0, rect.bottom() - pal.rounding.min(rect.height() * 0.3)));
+            let sheen = Rect::from_min_max(
+                pos2(rect.left() + 1.0, rect.top() + pal.rounding.min(rect.height() * 0.3)),
+                pos2(rect.right() - 1.0, rect.bottom() - pal.rounding.min(rect.height() * 0.3)),
+            );
             vgrad(p, sheen, fade(pal.panel, 0.0), fade(shade(pal.panel, -0.35), 0.6));
             if pal.borders {
                 p.rect_stroke(rect, cr, stroke(1.0, mix(pal.border, pal.primary, 0.12)), StrokeKind::Inside);
             }
             let w = rect.width() - pal.rounding * 2.0;
             if w > 10.0 {
-                edge_light(p, Rect::from_min_size(pos2(rect.left() + pal.rounding, rect.top()), vec2(w, 1.0)), Color32::from_white_alpha(38));
+                edge_light(
+                    p,
+                    Rect::from_min_size(pos2(rect.left() + pal.rounding, rect.top()), vec2(w, 1.0)),
+                    Color32::from_white_alpha(38),
+                );
             }
         }
         PanelStyle::Bezel => {
             vgrad(p, rect, shade(pal.border, 0.14), shade(pal.border, -0.22));
             brushed(p, rect, 1.0);
             p.rect_stroke(rect, 3.0, stroke(1.0, Color32::from_black_alpha(160)), StrokeKind::Inside);
-            p.line_segment([rect.left_top() + vec2(3.0, 1.0), rect.right_top() + vec2(-3.0, 1.0)], stroke(1.0, Color32::from_white_alpha(22)));
+            p.line_segment(
+                [rect.left_top() + vec2(3.0, 1.0), rect.right_top() + vec2(-3.0, 1.0)],
+                stroke(1.0, Color32::from_white_alpha(22)),
+            );
             let screen = console_screen(rect);
             if screen.height() > 4.0 && screen.width() > 4.0 {
                 p.rect_filled(screen, 2.0, pal.panel);
-                vgrad(p, Rect::from_min_size(screen.min, vec2(screen.width(), 7.0f32.min(screen.height()))), Color32::from_black_alpha(110), Color32::TRANSPARENT);
+                vgrad(
+                    p,
+                    Rect::from_min_size(screen.min, vec2(screen.width(), 7.0f32.min(screen.height()))),
+                    Color32::from_black_alpha(110),
+                    Color32::TRANSPARENT,
+                );
                 p.rect_stroke(screen.expand(1.0), 2.5, stroke(1.0, Color32::from_black_alpha(170)), StrokeKind::Inside);
-                p.line_segment([screen.left_bottom() + vec2(1.0, 1.0), screen.right_bottom() + vec2(-1.0, 1.0)], stroke(1.0, Color32::from_white_alpha(20)));
+                p.line_segment(
+                    [screen.left_bottom() + vec2(1.0, 1.0), screen.right_bottom() + vec2(-1.0, 1.0)],
+                    stroke(1.0, Color32::from_white_alpha(20)),
+                );
             }
             if rect.width() > 80.0 {
                 screw(p, rect.left_top() + vec2(9.5, 10.5), 3.4, pal.border, 0.6);
@@ -359,12 +403,8 @@ pub fn console_screen(rect: Rect) -> Rect {
 
 fn brackets(p: &Painter, r: Rect, len: f32, s: Stroke) {
     let l = len.min(r.width() * 0.3).min(r.height() * 0.3);
-    for (c, dx, dy) in [
-        (r.left_top(), 1.0, 1.0),
-        (r.right_top(), -1.0, 1.0),
-        (r.left_bottom(), 1.0, -1.0),
-        (r.right_bottom(), -1.0, -1.0),
-    ] {
+    for (c, dx, dy) in [(r.left_top(), 1.0, 1.0), (r.right_top(), -1.0, 1.0), (r.left_bottom(), 1.0, -1.0), (r.right_bottom(), -1.0, -1.0)]
+    {
         p.line_segment([c, c + vec2(dx * l, 0.0)], s);
         p.line_segment([c, c + vec2(0.0, dy * l)], s);
     }
@@ -430,9 +470,8 @@ pub fn panel_overlay(p: &Painter, rect: Rect, pal: &Pal, hover: f32) {
         }
     }
 }
-const MODULE_ORDER: [&str; 10] = [
-    "SPECTRUM", "SPECTROGRAM", "WAVEFORM", "OSCILLOSCOPE", "STEREO", "LOUDNESS", "VU", "TUNER", "LOUDNESS HISTORY", "LOUDNESS REPORT",
-];
+const MODULE_ORDER: [&str; 10] =
+    ["SPECTRUM", "SPECTROGRAM", "WAVEFORM", "OSCILLOSCOPE", "STEREO", "LOUDNESS", "VU", "TUNER", "LOUDNESS HISTORY", "LOUDNESS REPORT"];
 
 fn sentence_case(s: &str) -> String {
     s.split(' ')
@@ -509,19 +548,33 @@ pub fn title(p: &Painter, rect: Rect, pal: &Pal, text: &str) {
             let ink = scale_color(Color32::from_rgb(38, 32, 24), pal.brightness);
             p.galley(pos2(plate.left() + 6.0, plate.center().y - galley.size().y / 2.0), galley, ink);
             if let Some(m) = meta {
-                p.text(pos2(plate.right() + 8.0, plate.center().y), Align2::LEFT_CENTER, m.replace("  ·  ", "   "), FontId::proportional(10.5), shade(pal.dim, 0.05));
+                p.text(
+                    pos2(plate.right() + 8.0, plate.center().y),
+                    Align2::LEFT_CENTER,
+                    m.replace("  ·  ", "   "),
+                    FontId::proportional(10.5),
+                    shade(pal.dim, 0.05),
+                );
             }
         }
         TitleStyle::Numbered => {
             let idx = MODULE_ORDER.iter().position(|n| *n == raw).map(|i| i + 1).unwrap_or(7);
-            let r = p.text(pos2(rect.left() + 9.0, top + 7.0), Align2::LEFT_TOP, format!("{idx:02}"), FontId::monospace(9.5), pal.secondary);
+            let r =
+                p.text(pos2(rect.left() + 9.0, top + 7.0), Align2::LEFT_TOP, format!("{idx:02}"), FontId::monospace(9.5), pal.secondary);
             let r = p.text(pos2(r.right() + 6.0, top + 4.5), Align2::LEFT_TOP, &name, font_display(pal, 12.5), pal.text);
             if let Some(m) = meta {
-                p.text(pos2(r.right() + 10.0, top + 7.0), Align2::LEFT_TOP, m.replace("  ·  ", " / ").to_uppercase(), FontId::monospace(8.5), pal.dim);
+                p.text(
+                    pos2(r.right() + 10.0, top + 7.0),
+                    Align2::LEFT_TOP,
+                    m.replace("  ·  ", " / ").to_uppercase(),
+                    FontId::monospace(8.5),
+                    pal.dim,
+                );
             }
         }
     }
-}pub fn small(p: &Painter, pos: Pos2, anchor: Align2, text: impl ToString, color: Color32) {
+}
+pub fn small(p: &Painter, pos: Pos2, anchor: Align2, text: impl ToString, color: Color32) {
     p.text(pos, anchor, text, FontId::proportional(10.0), color);
 }
 
@@ -572,10 +625,7 @@ pub fn y_to_db(y: f32, min: f32, max: f32, plot: Rect) -> f32 {
 pub fn freq_grid_x(p: &Painter, pal: &Pal, plot: Rect, axis: &FreqAxis, labels: bool) {
     for (f, major) in axis.ticks() {
         let x = plot.left() + axis.to_t(f) * plot.width();
-        p.line_segment(
-            [pos2(x, plot.top()), pos2(x, plot.bottom())],
-            stroke(1.0, if major { pal.grid_strong } else { pal.grid }),
-        );
+        p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], stroke(1.0, if major { pal.grid_strong } else { pal.grid }));
         if major && labels {
             small(p, pos2(x, plot.bottom() + 2.0), Align2::CENTER_TOP, fmt_freq(f), pal.dim);
         }
@@ -682,17 +732,7 @@ pub fn dashed(p: &Painter, points: &[Pos2], width: f32, color: Color32, dash: f3
 
 /// A horizontal or vertical level bar with colored zones up to `db`.
 #[allow(clippy::too_many_arguments)]
-pub fn level_bar(
-    p: &Painter,
-    pal: &Pal,
-    rect: Rect,
-    db: f32,
-    min: f32,
-    max: f32,
-    zones: &[(f32, Color32)],
-    vertical: bool,
-    bg: Color32,
-) {
+pub fn level_bar(p: &Painter, pal: &Pal, rect: Rect, db: f32, min: f32, max: f32, zones: &[(f32, Color32)], vertical: bool, bg: Color32) {
     let zone_at = |d: f32| -> Color32 {
         for (i, &(until, c)) in zones.iter().enumerate() {
             if d < until || i + 1 == zones.len() {
@@ -727,7 +767,11 @@ pub fn level_bar(
             };
             add_rect(&mut mesh, r, col);
             if lit && ladder {
-                let hl = if vertical { Rect::from_min_size(r.min, vec2(r.width(), 1.0)) } else { Rect::from_min_size(r.min, vec2(1.0, r.height())) };
+                let hl = if vertical {
+                    Rect::from_min_size(r.min, vec2(r.width(), 1.0))
+                } else {
+                    Rect::from_min_size(r.min, vec2(1.0, r.height()))
+                };
                 add_rect(&mut mesh, hl, Color32::from_white_alpha(40));
             }
         }
@@ -741,7 +785,8 @@ pub fn level_bar(
         (if vertical { rect.width() } else { rect.height() } * 0.5).min(3.0)
     } else {
         2.0
-    };    p.rect_filled(rect, round, bg);
+    };
+    p.rect_filled(rect, round, bg);
     let t = ((db - min) / (max - min)).clamp(0.0, 1.0);
     if t <= 0.0 {
         return;
@@ -758,10 +803,7 @@ pub fn level_bar(
                     pos2(rect.right(), rect.bottom() - a * rect.height()),
                 )
             } else {
-                Rect::from_min_max(
-                    pos2(rect.left() + a * rect.width(), rect.top()),
-                    pos2(rect.left() + b * rect.width(), rect.bottom()),
-                )
+                Rect::from_min_max(pos2(rect.left() + a * rect.width(), rect.top()), pos2(rect.left() + b * rect.width(), rect.bottom()))
             };
             p.rect_filled(r, 0.0, color);
         }

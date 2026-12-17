@@ -1,7 +1,5 @@
 //! Minimal PNG encoder (stored deflate blocks) for screenshots and exported images.
 
-use egui::ColorImage;
-
 fn crc32(data: &[u8], mut crc: u32) -> u32 {
     static TABLE: std::sync::OnceLock<[u32; 256]> = std::sync::OnceLock::new();
     let t = TABLE.get_or_init(|| {
@@ -66,15 +64,6 @@ pub fn encode_rgba(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
     chunk(&mut out, b"IDAT", &z);
     chunk(&mut out, b"IEND", &[]);
     out
-}
-
-pub fn encode_image(img: &ColorImage) -> Vec<u8> {
-    let mut rgba = Vec::with_capacity(img.pixels.len() * 4);
-    for p in &img.pixels {
-        let [r, g, b, a] = p.to_srgba_unmultiplied();
-        rgba.extend_from_slice(&[r, g, b, a]);
-    }
-    encode_rgba(img.size[0], img.size[1], &rgba)
 }
 
 #[cfg(test)]

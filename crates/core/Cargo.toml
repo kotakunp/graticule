@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 egui.workspace = true
+ecolor.workspace = true
 atomic_float.workspace = true
 realfft.workspace = true
 rtrb.workspace = true

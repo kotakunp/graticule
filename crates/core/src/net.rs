@@ -1,6 +1,7 @@
 //! Networking: the Audio Server stream (plugin -> standalone app over UDP, on the same machine
 //! or across a LAN) and OSC output of meter values.
 
+use crate::lock;
 use crate::tap::{AudioTap, SourceShared, TransportInfo};
 use std::collections::HashMap;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -66,24 +67,13 @@ fn decode(buf: &[u8], frames: &mut Vec<[f32; 2]>) -> Option<(PacketHeader, Strin
     let data = take(n * 8)?;
     frames.clear();
     for c in data.chunks_exact(8) {
-        frames.push([
-            f32::from_bits(u32le(&c[0..4])),
-            f32::from_bits(u32le(&c[4..8])),
-        ]);
+        frames.push([f32::from_bits(u32le(&c[0..4])), f32::from_bits(u32le(&c[4..8]))]);
     }
     if !(sample_rate > 1000.0 && sample_rate < 1_000_000.0) {
         return None;
     }
     Some((
-        PacketHeader {
-            stream_id,
-            sample_rate,
-            playing: flags & 1 != 0,
-            transport: flags & 2 != 0,
-            tempo,
-            beat,
-            has_beat: flags & 4 != 0,
-        },
+        PacketHeader { stream_id, sample_rate, playing: flags & 1 != 0, transport: flags & 2 != 0, tempo, beat, has_beat: flags & 4 != 0 },
         name,
     ))
 }
@@ -121,7 +111,7 @@ impl ServerStream {
                 let socket = match UdpSocket::bind("0.0.0.0:0") {
                     Ok(s) => s,
                     Err(e) => {
-                        *error2.lock().unwrap() = Some(e.to_string());
+                        *lock(&error2) = Some(e.to_string());
                         return;
                     }
                 };
@@ -130,7 +120,7 @@ impl ServerStream {
                 let mut resolved: Option<(String, u16, SocketAddr)> = None;
                 let mut last_send = Instant::now();
                 while !stop2.load(Ordering::Relaxed) {
-                    let t = target2.lock().map(|t| t.clone()).ok();
+                    let t = Some(lock(&target2).clone());
                     let Some(t) = t else { break };
                     if resolved.as_ref().map(|r| (&r.0, r.1)) != Some((&t.host, t.port)) {
                         resolved = (t.host.as_str(), t.port)
@@ -138,8 +128,7 @@ impl ServerStream {
                             .ok()
                             .and_then(|mut a| a.find(|a| a.is_ipv4()))
                             .map(|a| (t.host.clone(), t.port, a));
-                        *error2.lock().unwrap() =
-                            if resolved.is_none() { Some(format!("Cannot resolve {}", t.host)) } else { None };
+                        *lock(&error2) = if resolved.is_none() { Some(format!("Cannot resolve {}", t.host)) } else { None };
                     }
                     while let Ok(f) = consumer.pop() {
                         frames.push(f);
@@ -147,8 +136,7 @@ impl ServerStream {
                             break;
                         }
                     }
-                    let due = frames.len() >= FRAMES_PER_PACKET
-                        || (!frames.is_empty() && last_send.elapsed() > Duration::from_millis(4));
+                    let due = frames.len() >= FRAMES_PER_PACKET || (!frames.is_empty() && last_send.elapsed() > Duration::from_millis(4));
                     if due {
                         if let Some((_, _, addr)) = &resolved {
                             let tr = &source.transport;
@@ -174,16 +162,7 @@ impl ServerStream {
                 }
             })
             .ok();
-        (
-            Self {
-                stop,
-                target,
-                sending,
-                error,
-                thread,
-            },
-            producer,
-        )
+        (Self { stop, target, sending, error, thread }, producer)
     }
 }
 
@@ -245,17 +224,11 @@ impl ServerReceiver {
                         let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
                         let Some((h, name)) = decode(&buf[..n], &mut frames) else { continue };
                         let follow = {
-                            let mut s = streams2.lock().unwrap();
+                            let mut s = lock(&streams2);
                             let first_seen = !s.contains_key(&h.stream_id);
                             s.insert(
                                 h.stream_id,
-                                StreamInfo {
-                                    id: h.stream_id,
-                                    name,
-                                    sample_rate: h.sample_rate,
-                                    from,
-                                    last_seen: Instant::now(),
-                                },
+                                StreamInfo { id: h.stream_id, name, sample_rate: h.sample_rate, from, last_seen: Instant::now() },
                             );
                             let sel = selected2.load(Ordering::Relaxed);
                             if sel == 0 {
@@ -292,22 +265,11 @@ impl ServerReceiver {
                 })
                 .ok()
         });
-        Self {
-            stop,
-            streams,
-            selected,
-            source,
-            error,
-            thread,
-        }
+        Self { stop, streams, selected, source, error, thread }
     }
 
     pub fn live_streams(&self) -> Vec<StreamInfo> {
-        let mut v: Vec<StreamInfo> = self
-            .streams
-            .lock()
-            .map(|s| s.values().filter(|s| s.is_live()).cloned().collect())
-            .unwrap_or_default();
+        let mut v: Vec<StreamInfo> = lock(&self.streams).values().filter(|s| s.is_live()).cloned().collect();
         v.sort_by(|a, b| a.name.cmp(&b.name));
         v
     }
@@ -328,7 +290,7 @@ impl Drop for ServerReceiver {
 
 fn osc_pad(out: &mut Vec<u8>) {
     out.push(0);
-    while out.len() % 4 != 0 {
+    while !out.len().is_multiple_of(4) {
         out.push(0);
     }
 }
@@ -363,6 +325,15 @@ pub struct OscSender {
     thread: Option<JoinHandle<()>>,
 }
 
+/// Local bind address for a sender socket that must talk to `target` (same address family).
+fn osc_bind_addr(target: SocketAddr) -> SocketAddr {
+    if target.is_ipv6() {
+        SocketAddr::from(([0u16; 8], 0))
+    } else {
+        SocketAddr::from(([0u8; 4], 0))
+    }
+}
+
 impl OscSender {
     pub fn start(config: OscConfig) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
@@ -373,10 +344,10 @@ impl OscSender {
         let thread = std::thread::Builder::new()
             .name("graticule-osc".into())
             .spawn(move || {
-                let socket = UdpSocket::bind("0.0.0.0:0").ok();
+                let mut socket: Option<(bool, UdpSocket)> = None;
                 let mut addr: Option<(String, u16, SocketAddr)> = None;
                 while !stop2.load(Ordering::Relaxed) {
-                    let cfg = config2.lock().map(|c| c.clone()).ok();
+                    let cfg = Some(lock(&config2).clone());
                     let Some(cfg) = cfg else { break };
                     let period = Duration::from_secs_f32(1.0 / cfg.rate_hz.clamp(1.0, 200.0));
                     if !cfg.enabled {
@@ -390,11 +361,19 @@ impl OscSender {
                             .and_then(|mut a| a.next())
                             .map(|a| (cfg.host.clone(), cfg.port, a));
                     }
-                    let src = source2.lock().ok().and_then(|s| s.clone());
-                    if let (Some(sock), Some((_, _, a)), Some(src)) = (&socket, &addr, src) {
+                    let Some((_, _, target)) = &addr else {
+                        std::thread::sleep(period);
+                        continue;
+                    };
+                    let ipv6 = target.is_ipv6();
+                    if socket.as_ref().map(|(v6, _)| *v6) != Some(ipv6) {
+                        socket = UdpSocket::bind(osc_bind_addr(*target)).ok().map(|s| (ipv6, s));
+                    }
+                    let src = lock(&source2).clone();
+                    if let (Some((_, sock)), Some(src)) = (&socket, src) {
                         for (path, v) in meter_values(&src) {
                             let msg = osc_message(&format!("{}{}", cfg.prefix, path), v);
-                            if sock.send_to(&msg, a).is_ok() {
+                            if sock.send_to(&msg, target).is_ok() {
                                 sent2.fetch_add(1, Ordering::Relaxed);
                             }
                         }
@@ -403,13 +382,7 @@ impl OscSender {
                 }
             })
             .ok();
-        Self {
-            stop,
-            config,
-            source,
-            sent,
-            thread,
-        }
+        Self { stop, config, source, sent, thread }
     }
 }
 
@@ -469,7 +442,7 @@ mod tests {
         assert_eq!(streams[0].sample_rate, 44_100.0);
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(rx.source.sample_rate(), 44_100.0);
-        let mut frames = rx.source.frames.lock().unwrap();
+        let mut frames = lock(&rx.source.frames);
         let mut n = 0;
         while let Ok(f) = frames.pop() {
             assert_eq!([f[0], f[1]], [0.5, -0.25]);
@@ -480,15 +453,8 @@ mod tests {
 
     #[test]
     fn packet_roundtrip() {
-        let h = PacketHeader {
-            stream_id: 7,
-            sample_rate: 44_100.0,
-            playing: true,
-            transport: true,
-            tempo: 128.0,
-            beat: 12.5,
-            has_beat: true,
-        };
+        let h =
+            PacketHeader { stream_id: 7, sample_rate: 44_100.0, playing: true, transport: true, tempo: 128.0, beat: 12.5, has_beat: true };
         let frames = vec![[0.5, -0.25], [1.0, 0.0]];
         let mut buf = Vec::new();
         encode(&h, "Bus 1", &frames, &mut buf);
@@ -506,5 +472,24 @@ mod tests {
         let m = osc_message("/lufs/m", 1.0);
         assert_eq!(m.len() % 4, 0);
         assert_eq!(&m[m.len() - 4..], &1.0f32.to_be_bytes());
+    }
+
+    #[test]
+    fn osc_sender_socket_matches_target_family() {
+        let v4: SocketAddr = "127.0.0.1:9000".parse().unwrap();
+        let v6: SocketAddr = "[::1]:9000".parse().unwrap();
+        assert_eq!(osc_bind_addr(v4), SocketAddr::from(([0, 0, 0, 0], 0)));
+        assert_eq!(osc_bind_addr(v6), SocketAddr::from(([0u16; 8], 0)));
+        if let Ok(sock) = UdpSocket::bind(osc_bind_addr(v6)) {
+            let rx = UdpSocket::bind("[::1]:0");
+            if let Ok(rx) = rx {
+                let target = rx.local_addr().unwrap();
+                let msg = osc_message("/graticule/playing", 1.0);
+                assert!(sock.send_to(&msg, target).is_ok());
+                let mut buf = [0u8; 64];
+                rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+                assert_eq!(rx.recv_from(&mut buf).unwrap().0, msg.len());
+            }
+        }
     }
 }

@@ -264,15 +264,7 @@ pub struct Tuner {
 
 impl Tuner {
     pub fn new() -> Self {
-        Self {
-            freq: None,
-            midi: None,
-            cents_smoothed: 0.0,
-            confidence: 0.0,
-            history: VecDeque::new(),
-            acc: 0.0,
-            hold: 0.0,
-        }
+        Self { freq: None, midi: None, cents_smoothed: 0.0, confidence: 0.0, history: VecDeque::new(), acc: 0.0, hold: 0.0 }
     }
 
     pub fn update(&mut self, p: &Pitch, s: &TunerSettings, dt: f32) {

@@ -71,6 +71,9 @@ fn main() {
 
     let profile = sanitize_profile(cli.profile.as_deref().unwrap_or("default"));
     let (mut cfg, load_error) = AppConfig::load(&profile);
+    // Command-line options and --size/--fullscreen apply to this session only; keep the loaded
+    // profile as the base so saving user edits does not bake temporary overrides into it.
+    let base = cfg.clone();
     let mut notes: Vec<String> = load_error.into_iter().collect();
     notes.extend(app::apply_cli(&mut cfg, &cli));
     if cli.fullscreen {
@@ -80,6 +83,7 @@ fn main() {
     if let Some(s) = cli.size {
         cfg.window.size = s;
     }
+    let effective = cfg.clone();
     let w = &cfg.window;
     let title = if profile == "default" { "Graticule".to_owned() } else { format!("Graticule - {profile}") };
     let mut viewport = ViewportBuilder::default()
@@ -103,12 +107,7 @@ fn main() {
     if w.start_fullscreen || cli.fullscreen {
         viewport = viewport.with_fullscreen(true);
     }
-    let options = eframe::NativeOptions {
-        viewport,
-        renderer: eframe::Renderer::Glow,
-        vsync: true,
-        ..Default::default()
-    };
+    let options = eframe::NativeOptions { viewport, renderer: eframe::Renderer::Glow, vsync: true, ..Default::default() };
     let start_fullscreen = w.start_fullscreen || cli.fullscreen;
     let snapshot = cli.snapshot.clone();
     let snapshot_delay = cli.snapshot_delay.unwrap_or(3.0);
@@ -119,7 +118,7 @@ fn main() {
         "Graticule",
         options,
         Box::new(move |cc| {
-            let mut app = app::GraticuleApp::new(cc, cfg, profile, notes);
+            let mut app = app::GraticuleApp::new(cc, base, effective, profile, notes);
             if start_fullscreen {
                 app.set_fullscreen_flag(true);
             }

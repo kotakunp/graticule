@@ -16,3 +16,8 @@ pub mod ui;
 pub mod util;
 
 pub use egui;
+
+/// Locks a mutex even if a previous panic poisoned it; these guards only protect plain data.
+pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}

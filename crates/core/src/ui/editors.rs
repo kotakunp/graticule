@@ -1,7 +1,9 @@
 //! Theme and color-map editors.
 
 use super::UiState;
-use crate::theme::{Backdrop, ColorMap, ColorStop, FontChoice, LogoStyle, Look, MeterStyle, PanelStyle, Skin, Theme, TitleCase, TitleStyle, VuFace};
+use crate::theme::{
+    Backdrop, ColorMap, ColorStop, FontChoice, LogoStyle, Look, MeterStyle, PanelStyle, Skin, Theme, TitleCase, TitleStyle, VuFace,
+};
 use crate::tools::presets;
 use egui::{pos2, vec2, Color32, Mesh, Rect, Response, RichText, Sense, Ui};
 
@@ -46,10 +48,7 @@ pub fn color_map_choices(ui: &mut Ui, map: &mut ColorMap, st: &mut UiState) {
 pub fn color_map_editor(ui: &mut Ui, id: &str, map: &mut ColorMap, st: &mut UiState) {
     ui.push_id(id, |ui| {
         ui.horizontal(|ui| {
-            egui::ComboBox::from_id_salt("map-pick")
-                .selected_text(&map.name)
-                .width(130.0)
-                .show_ui(ui, |ui| color_map_choices(ui, map, st));
+            egui::ComboBox::from_id_salt("map-pick").selected_text(&map.name).width(130.0).show_ui(ui, |ui| color_map_choices(ui, map, st));
             let w = ui.available_width().clamp(60.0, 220.0);
             gradient(ui, map, vec2(w, 14.0));
         });
@@ -178,7 +177,11 @@ pub fn theme_editor(ui: &mut Ui, s: &mut crate::settings::VizSettings, st: &mut 
         for t in all {
             let selected = t.name == s.theme.name;
             let swatch = t.primary;
-            let b = ui.add(egui::Button::new(RichText::new(&t.name).color(t.text)).fill(t.background).stroke(super::draw::stroke(if selected { 2.0 } else { 1.0 }, swatch)));
+            let b = ui.add(
+                egui::Button::new(RichText::new(&t.name).color(t.text))
+                    .fill(t.background)
+                    .stroke(super::draw::stroke(if selected { 2.0 } else { 1.0 }, swatch)),
+            );
             if b.clicked() {
                 picked = Some(t.clone());
             }
@@ -213,7 +216,8 @@ pub fn theme_editor(ui: &mut Ui, s: &mut crate::settings::VizSettings, st: &mut 
     egui::CollapsingHeader::new("Customize look").default_open(true).show(ui, |ui| {
         look_editor(ui, &mut theme.look);
     });
-    ui.add(egui::Slider::new(&mut theme.brightness, 0.2..=1.0).text("Brightness (D toggles dim)"));    ui.add(egui::Slider::new(&mut theme.line_width, 0.5..=4.0).text("Line width"));
+    ui.add(egui::Slider::new(&mut theme.brightness, 0.2..=1.0).text("Brightness (D toggles dim)"));
+    ui.add(egui::Slider::new(&mut theme.line_width, 0.5..=4.0).text("Line width"));
     ui.add(egui::Slider::new(&mut theme.rounding, 0.0..=12.0).text("Corner radius"));
     ui.checkbox(&mut theme.show_borders, "Panel borders");
     egui::CollapsingHeader::new("Colors").default_open(false).show(ui, |ui| {
@@ -270,13 +274,10 @@ pub fn theme_editor(ui: &mut Ui, s: &mut crate::settings::VizSettings, st: &mut 
         let mut text: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_default();
         let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(120.0));
         if r.changed() {
-            match serde_json::from_str::<Theme>(&text) {
-                Ok(t) => {
-                    *theme = t;
-                    text.clear();
-                    st.toast("Theme imported");
-                }
-                Err(_) => {}
+            if let Ok(t) = serde_json::from_str::<Theme>(&text) {
+                *theme = t;
+                text.clear();
+                st.toast("Theme imported");
             }
         }
         ui.ctx().data_mut(|d| d.insert_temp(id, text));

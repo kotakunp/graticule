@@ -1,7 +1,7 @@
 //! The settings window: one tab per module plus general, layout, theme, instances and host.
 
 use super::editors;
-use super::{EnvInfo, HostKind, HostUi, Viz};
+use super::{EnvInfo, HostCapability, HostKind, HostUi, Viz};
 use crate::dsp::WindowKind;
 use crate::settings::*;
 use crate::tap::SourceShared;
@@ -78,18 +78,7 @@ impl SettingsTab {
 }
 
 pub fn tab_for(m: ModuleKind) -> SettingsTab {
-    match m {
-        ModuleKind::Spectrum => SettingsTab::Spectrum,
-        ModuleKind::Spectrogram => SettingsTab::Spectrogram,
-        ModuleKind::Waveform => SettingsTab::Waveform,
-        ModuleKind::Oscilloscope => SettingsTab::Oscilloscope,
-        ModuleKind::Stereometer => SettingsTab::Stereo,
-        ModuleKind::Loudness => SettingsTab::Loudness,
-        ModuleKind::Vu => SettingsTab::Vu,
-        ModuleKind::Tuner => SettingsTab::Tuner,
-        ModuleKind::History => SettingsTab::History,
-        ModuleKind::Report => SettingsTab::Report,
-    }
+    super::modules::descriptor(m).tab
 }
 
 fn combo<T: Copy + PartialEq>(ui: &mut Ui, label: &str, value: &mut T, all: &[T], name: fn(T) -> &'static str) {
@@ -593,7 +582,15 @@ fn spectrum(viz: &mut Viz, ui: &mut Ui, s: &mut VizSettings) {
             .selected_text(if sp.smoothing <= 0.0 { "Off".to_owned() } else { format!("1/{:.0} octave", 1.0 / sp.smoothing) })
             .width(170.0)
             .show_ui(ui, |ui| {
-                for (v, l) in [(0.0f32, "Off"), (1.0 / 48.0, "1/48 octave"), (1.0 / 24.0, "1/24 octave"), (1.0 / 12.0, "1/12 octave"), (1.0 / 6.0, "1/6 octave"), (1.0 / 3.0, "1/3 octave"), (1.0, "1 octave")] {
+                for (v, l) in [
+                    (0.0f32, "Off"),
+                    (1.0 / 48.0, "1/48 octave"),
+                    (1.0 / 24.0, "1/24 octave"),
+                    (1.0 / 12.0, "1/12 octave"),
+                    (1.0 / 6.0, "1/6 octave"),
+                    (1.0 / 3.0, "1/3 octave"),
+                    (1.0, "1 octave"),
+                ] {
                     ui.selectable_value(&mut sp.smoothing, v, l);
                 }
             });
@@ -719,43 +716,103 @@ fn instances(viz: &mut Viz, ui: &mut Ui, s: &mut VizSettings) {
     });
 }
 
-pub fn shortcuts_window(ctx: &egui::Context, open: &mut bool) {
-    egui::Window::new("Keyboard shortcuts")
-        .id(egui::Id::new("mb-shortcuts"))
-        .open(open)
-        .resizable(false)
-        .collapsible(false)
-        .show(ctx, |ui| {
+fn shortcut_rows(host: &dyn HostUi) -> Vec<(&'static str, &'static str)> {
+    let mut rows = vec![
+        ("S", "Settings"),
+        ("Ctrl+S", "Save the current preset"),
+        ("R", "Reset loudness, peaks and clip lights"),
+        ("H", "Reset peak holds"),
+        ("C", "Clear clip indicators"),
+        ("F", "Freeze / unfreeze everything"),
+        ("Ctrl+click", "Freeze one module"),
+        ("Double-click", "Maximize a module"),
+        ("Right-click", "Module menu (style, channels, replace...)"),
+        ("1 - 6", "Studio, Quad, Horizontal, Vertical, Grid, Single"),
+        ("Tab / Shift+Tab", "Next / previous module (Single layout)"),
+        ("T", "Show / hide toolbar"),
+        ("P", "Performance overlay"),
+        ("D", "Dim / full brightness"),
+    ];
+    if host.supports(HostCapability::Fullscreen) {
+        rows.push(("F11", "Fullscreen"));
+    }
+    if host.supports(HostCapability::Screenshot) {
+        rows.push(("F12", "Screenshot to file and clipboard"));
+    }
+    if host.supports(HostCapability::AlwaysOnTop) {
+        rows.push(("F10", "Always on top"));
+    }
+    if host.supports(HostCapability::Fullscreen) {
+        rows.push(("F9", "Borderless window; Alt+drag moves it"));
+        rows.push(("Ctrl+N", "New window with its own profile"));
+    }
+    rows.extend([
+        ("Esc", "Close settings, restore layout, unfreeze"),
+        ("Alt+drag", "Listen to a frequency band (spectrum, plugin)"),
+        ("Scroll", "Zoom time (oscilloscope, history)"),
+        ("F1 / K / ?", "This list"),
+    ]);
+    rows
+}
+
+pub fn shortcuts_window(ctx: &egui::Context, open: &mut bool, host: &dyn HostUi) {
+    egui::Window::new("Keyboard shortcuts").id(egui::Id::new("mb-shortcuts")).open(open).resizable(false).collapsible(false).show(
+        ctx,
+        |ui| {
             egui::Grid::new("keys").num_columns(2).spacing(vec2(18.0, 4.0)).striped(true).show(ui, |ui| {
-                for (k, d) in [
-                    ("S", "Settings"),
-                    ("Ctrl+S", "Save the current preset"),
-                    ("R", "Reset loudness, peaks and clip lights"),
-                    ("H", "Reset peak holds"),
-                    ("C", "Clear clip indicators"),
-                    ("F", "Freeze / unfreeze everything"),
-                    ("Ctrl+click", "Freeze one module"),
-                    ("Double-click", "Maximize a module"),
-                    ("Right-click", "Module menu (style, channels, replace...)"),
-                    ("1 - 6", "Studio, Quad, Horizontal, Vertical, Grid, Single"),
-                    ("Tab / Shift+Tab", "Next / previous module (Single layout)"),
-                    ("T", "Show / hide toolbar"),
-                    ("P", "Performance overlay"),
-                    ("D", "Dim / full brightness"),
-                    ("F11", "Fullscreen (standalone)"),
-                    ("F12", "Screenshot to file and clipboard (standalone)"),
-                    ("F10", "Always on top (standalone)"),
-                    ("F9", "Borderless window; Alt+drag moves it (standalone)"),
-                    ("Ctrl+N", "New window with its own profile (standalone)"),
-                    ("Esc", "Close settings, restore layout, unfreeze"),
-                    ("Alt+drag", "Listen to a frequency band (spectrum, plugin)"),
-                    ("Scroll", "Zoom time (oscilloscope, history)"),
-                    ("F1 / K / ?", "This list"),
-                ] {
+                for (k, d) in shortcut_rows(host) {
                     ui.label(RichText::new(k).monospace().strong());
                     ui.label(d);
                     ui.end_row();
                 }
             });
-        });
+        },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ui::NoHost;
+
+    struct SomeHost(Vec<HostCapability>);
+
+    impl HostUi for SomeHost {
+        fn supports(&self, capability: HostCapability) -> bool {
+            self.0.contains(&capability)
+        }
+    }
+
+    fn keys(host: &dyn HostUi) -> Vec<&'static str> {
+        shortcut_rows(host).into_iter().map(|(k, _)| k).collect()
+    }
+
+    #[test]
+    fn shortcut_rows_only_include_supported_host_actions() {
+        let none = keys(&NoHost);
+        for hidden in ["F11", "F12", "F10", "F9", "Ctrl+N"] {
+            assert!(!none.contains(&hidden), "{hidden} shown without host support");
+        }
+        assert!(none.contains(&"S"));
+        assert!(none.contains(&"F1 / K / ?"));
+
+        let app = keys(&SomeHost(vec![HostCapability::Fullscreen, HostCapability::Screenshot, HostCapability::AlwaysOnTop]));
+        for shown in ["F11", "F12", "F10", "F9", "Ctrl+N"] {
+            assert!(app.contains(&shown), "{shown} missing from app shortcut list");
+        }
+
+        let screenshot_only = keys(&SomeHost(vec![HostCapability::Screenshot]));
+        assert!(screenshot_only.contains(&"F12"));
+        assert!(!screenshot_only.contains(&"F11"));
+        assert!(!screenshot_only.contains(&"F10"));
+    }
+
+    #[test]
+    fn module_tabs_cover_every_module() {
+        for &m in ModuleKind::ALL {
+            let tab = tab_for(m);
+            assert_ne!(tab, SettingsTab::General);
+            assert!(SettingsTab::ALL.contains(&tab));
+        }
+    }
 }

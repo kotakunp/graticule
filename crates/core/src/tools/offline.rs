@@ -3,6 +3,7 @@
 
 use crate::dsp::loudness::{LogEntry, LoudnessMeter, LoudnessShared, LoudnessSnapshot};
 use crate::dsp::{Fft, GridMap, WindowKind, GRID_N};
+use crate::lock;
 use crate::util::{db_to_power, power_to_db};
 use atomic_float::AtomicF32;
 use std::path::{Path, PathBuf};
@@ -35,33 +36,39 @@ pub struct Job {
     pub progress: Arc<AtomicF32>,
     pub cancel: Arc<AtomicBool>,
     pub result: Arc<Mutex<Option<Result<FileReport, String>>>>,
+    /// When set, the finished spectrum becomes the current spectrum target curve.
+    pub as_target: bool,
 }
 
 impl Job {
     pub fn start(path: PathBuf) -> Self {
+        Self::start_with(path, false)
+    }
+
+    pub fn start_as_target(path: PathBuf) -> Self {
+        Self::start_with(path, true)
+    }
+
+    fn start_with(path: PathBuf, as_target: bool) -> Self {
         let progress = Arc::new(AtomicF32::new(0.0));
         let cancel = Arc::new(AtomicBool::new(false));
         let result = Arc::new(Mutex::new(None));
         let (p2, c2, r2, path2) = (progress.clone(), cancel.clone(), result.clone(), path.clone());
-        std::thread::Builder::new()
-            .name("graticule-analyze".into())
-            .spawn(move || {
-                let r = analyze_file(&path2, &p2, &c2);
-                if let Ok(mut slot) = r2.lock() {
-                    *slot = Some(r);
-                }
-            })
-            .ok();
-        Self {
-            path,
-            progress,
-            cancel,
-            result,
-        }
+        let _ = std::thread::Builder::new().name("graticule-analyze".into()).spawn(move || {
+            let r = analyze_file(&path2, &p2, &c2);
+            *lock(&r2) = Some(r);
+        });
+        Self { path, progress, cancel, result, as_target }
     }
 
     pub fn take_result(&self) -> Option<Result<FileReport, String>> {
-        self.result.lock().ok()?.take()
+        lock(&self.result).take()
+    }
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
 }
 
@@ -76,12 +83,7 @@ pub fn analyze_file(path: &Path, progress: &AtomicF32, cancel: &AtomicBool) -> R
         .format(&hint, mss, &FormatOptions::default(), &MetadataOptions::default())
         .map_err(|e| format!("Unsupported format: {e}"))?;
     let mut format = probed.format;
-    let track = format
-        .tracks()
-        .iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        .ok_or("No audio track")?
-        .clone();
+    let track = format.tracks().iter().find(|t| t.codec_params.codec != CODEC_TYPE_NULL).ok_or("No audio track")?.clone();
     let sr = track.codec_params.sample_rate.ok_or("Unknown sample rate")? as f32;
     let total_frames = track.codec_params.n_frames;
     let mut decoder = symphonia::default::get_codecs()
@@ -158,10 +160,7 @@ pub fn analyze_file(path: &Path, progress: &AtomicF32, cancel: &AtomicBool) -> R
     }
     let meter = meter.ok_or("The file contains no audio")?;
     progress.store(1.0, Ordering::Relaxed);
-    let spectrum = power_sum
-        .iter()
-        .map(|&p| power_to_db((p / spectra.max(1) as f64) as f32))
-        .collect();
+    let spectrum = power_sum.iter().map(|&p| power_to_db((p / spectra.max(1) as f64) as f32)).collect();
     let log = shared.log.latest(crate::dsp::loudness::LOG_CAPACITY);
     Ok(FileReport {
         name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -200,5 +199,15 @@ mod tests {
         assert!((r.duration_s - 10.0).abs() < 0.01);
         let peak = crate::dsp::grid_sample(&r.spectrum, 997.0);
         assert!(peak > -30.0, "spectrum peak {peak}");
+    }
+
+    #[test]
+    fn dropping_a_job_requests_cancellation() {
+        let path = std::env::temp_dir().join("graticule-job-cancel-does-not-exist.wav");
+        let job = Job::start_as_target(path);
+        assert!(job.as_target);
+        let cancel = job.cancel.clone();
+        drop(job);
+        assert!(cancel.load(Ordering::Relaxed));
     }
 }

@@ -2,7 +2,7 @@
 //! freeze / maximize / pop-out).
 
 use super::draw::{self, Pal};
-use super::{meters, scope, spectrogram, spectrum, stereo, waveform, EnvInfo, ModuleCtx, Viz};
+use super::{modules, EnvInfo, ModuleCtx, Viz};
 use crate::settings::{LayoutKind, ModuleKind, Slot, VizSettings};
 use crate::tap::SourceShared;
 use egui::{pos2, vec2, Align2, CursorIcon, Id, Rect, Response, Sense, Ui};
@@ -79,6 +79,30 @@ fn set_slot(s: &mut VizSettings, slot: SlotRef, m: ModuleKind) {
     }
 }
 
+/// Clamps like `f32::clamp` but never panics when `min > max` (very small windows) or the value
+/// is not finite (corrupt persisted layout settings).
+fn safe_clamp(v: f32, min: f32, max: f32) -> f32 {
+    if !v.is_finite() {
+        return min.max(0.0);
+    }
+    if max < min {
+        max.max(0.0)
+    } else {
+        v.clamp(min, max)
+    }
+}
+
+/// Geometry of the Studio layout: (top, main, side, right) module rectangles.
+fn studio_rects(body: Rect, gap: f32, right_width: f32, top_weight: f32) -> (Rect, Rect, Rect, Rect) {
+    let right_w = safe_clamp(right_width, 60.0, body.width() * 0.6);
+    let (left, right) = draw::split_right(body, right_w, gap);
+    let top_h = safe_clamp(left.height() * top_weight, 40.0, left.height() - 60.0);
+    let (top, bottom) = draw::split_top(left, top_h, gap);
+    let side_w = safe_clamp(bottom.height() - 40.0, 80.0, bottom.width() * 0.45);
+    let (main, side) = draw::split_right(bottom, side_w, gap);
+    (top, main, side, right)
+}
+
 pub fn draw_layout(viz: &mut Viz, ui: &mut Ui, body: Rect, s: &mut VizSettings, src: &SourceShared, env: &EnvInfo, pal: &Pal) {
     if let Some(m) = viz.st.maximized {
         module_frame(viz, ui, body, m, s, src, env, pal, None);
@@ -86,28 +110,25 @@ pub fn draw_layout(viz: &mut Viz, ui: &mut Ui, body: Rect, s: &mut VizSettings, 
     }
     let gap = pal.look.gap.clamp(0.0, 24.0);
     let mut cells: Vec<(SlotRef, Rect)> = Vec::new();
-    let popped = s.layout.popped_out.clone();
     match s.layout.kind {
         LayoutKind::Studio => {
-            let right_w = s.layout.studio_right_width.clamp(60.0, body.width() * 0.6);
-            let (left, right) = draw::split_right(body, right_w, gap);
-            let top_h = (left.height() * s.layout.studio_top_weight).clamp(40.0, left.height() - 60.0);
-            let (top, bottom) = draw::split_top(left, top_h, gap);
-            let side_w = (bottom.height() - 40.0).clamp(80.0, bottom.width() * 0.45);
-            let (main, side) = draw::split_right(bottom, side_w, gap);
+            let right_w = safe_clamp(s.layout.studio_right_width, 60.0, body.width() * 0.6);
+            let (top, main, side, right) = studio_rects(body, gap, s.layout.studio_right_width, s.layout.studio_top_weight);
+            let (left, _) = draw::split_right(body, right_w, gap);
+            let top_h = top.height();
             cells.push((SlotRef::StudioTop, top));
             cells.push((SlotRef::StudioMain, main));
             cells.push((SlotRef::StudioSide, side));
             cells.push((SlotRef::StudioRight, right));
-            let h = Rect::from_min_max(pos2(left.left(), top.bottom()), pos2(left.right(), bottom.top()));
+            let h = Rect::from_min_max(pos2(left.left(), top.bottom()), pos2(left.right(), (top.bottom() + gap).min(left.bottom())));
             let d = splitter(ui, Id::new("split-studio-h"), h.expand2(vec2(0.0, 2.0)), false, pal);
             if d != 0.0 {
-                s.layout.studio_top_weight = ((top_h + d) / left.height()).clamp(0.1, 0.9);
+                s.layout.studio_top_weight = safe_clamp((top_h + d) / left.height().max(1.0), 0.1, 0.9);
             }
             let v = Rect::from_min_max(pos2(left.right(), body.top()), pos2(right.left(), body.bottom()));
             let d = splitter(ui, Id::new("split-studio-v"), v.expand2(vec2(2.0, 0.0)), true, pal);
             if d != 0.0 {
-                s.layout.studio_right_width = (right_w - d).clamp(60.0, body.width() * 0.6);
+                s.layout.studio_right_width = safe_clamp(right_w - d, 60.0, body.width() * 0.6);
             }
         }
         LayoutKind::Quad => {
@@ -157,7 +178,7 @@ pub fn draw_layout(viz: &mut Viz, ui: &mut Ui, body: Rect, s: &mut VizSettings, 
                 if d != 0.0 {
                     let per_px = total / len.max(1.0);
                     let (w0, w1) = (s.layout.bar[i].weight, s.layout.bar[i + 1].weight);
-                    let delta = (d * per_px).clamp(-(w0 - 0.05), w1 - 0.05);
+                    let delta = safe_clamp(d * per_px, -(w0 - 0.05), w1 - 0.05);
                     s.layout.bar[i].weight = w0 + delta;
                     s.layout.bar[i + 1].weight = w1 - delta;
                 }
@@ -180,7 +201,7 @@ pub fn draw_layout(viz: &mut Viz, ui: &mut Ui, body: Rect, s: &mut VizSettings, 
 
     for (slot, rect) in cells {
         match slot_module(s, slot) {
-            Some(m) if !popped.contains(&m) || slot == SlotRef::Single => {
+            Some(m) if !s.layout.popped_out.contains(&m) || slot == SlotRef::Single => {
                 module_frame(viz, ui, rect, m, s, src, env, pal, Some(slot))
             }
             Some(m) => placeholder(ui, rect, s, pal, slot, &format!("{} is popped out", m.label()), Some(m)),
@@ -192,7 +213,13 @@ pub fn draw_layout(viz: &mut Viz, ui: &mut Ui, body: Rect, s: &mut VizSettings, 
 fn placeholder(ui: &mut Ui, rect: Rect, s: &mut VizSettings, pal: &Pal, slot: SlotRef, text: &str, popped: Option<ModuleKind>) {
     let p = ui.painter_at(rect);
     p.rect_stroke(rect, pal.rounding, draw::stroke(1.0, pal.border), egui::StrokeKind::Inside);
-    p.text(rect.center(), Align2::CENTER_CENTER, format!("{text}\nright-click to choose a module"), egui::FontId::proportional(11.0), pal.dim);
+    p.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        format!("{text}\nright-click to choose a module"),
+        egui::FontId::proportional(11.0),
+        pal.dim,
+    );
     let resp = ui.interact(rect, Id::new(("placeholder", format!("{slot:?}"))), Sense::click());
     resp.context_menu(|ui| {
         if let Some(m) = popped {
@@ -211,31 +238,11 @@ fn placeholder(ui: &mut Ui, rect: Rect, s: &mut VizSettings, pal: &Pal, slot: Sl
 }
 
 fn draw_module(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
-    match mc.module {
-        ModuleKind::Spectrum => spectrum::draw(ui, rect, resp, mc),
-        ModuleKind::Spectrogram => spectrogram::draw(ui, rect, resp, mc),
-        ModuleKind::Waveform => waveform::draw(ui, rect, resp, mc),
-        ModuleKind::Oscilloscope => scope::draw(ui, rect, resp, mc),
-        ModuleKind::Stereometer => stereo::draw(ui, rect, resp, mc),
-        ModuleKind::Loudness => meters::draw_loudness(ui, rect, resp, mc),
-        ModuleKind::Vu => meters::draw_vu(ui, rect, resp, mc),
-        ModuleKind::Tuner => meters::draw_tuner(ui, rect, resp, mc),
-        ModuleKind::History => meters::draw_history(ui, rect, resp, mc),
-        ModuleKind::Report => meters::draw_report(ui, rect, resp, mc),
-    }
+    (modules::descriptor(mc.module).draw)(ui, rect, resp, mc);
 }
 
 fn module_menu(ui: &mut Ui, mc: &mut ModuleCtx) {
-    match mc.module {
-        ModuleKind::Spectrum => spectrum::menu(ui, mc),
-        ModuleKind::Spectrogram => spectrogram::menu(ui, mc),
-        ModuleKind::Waveform => waveform::menu(ui, mc),
-        ModuleKind::Oscilloscope => scope::menu(ui, mc),
-        ModuleKind::Stereometer => stereo::menu(ui, mc),
-        ModuleKind::Loudness | ModuleKind::Vu | ModuleKind::Tuner | ModuleKind::History | ModuleKind::Report => {
-            meters::menu(ui, mc)
-        }
-    }
+    (modules::descriptor(mc.module).menu)(ui, mc);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -256,15 +263,7 @@ pub fn module_frame(
     draw::panel(ui.painter(), rect, pal);
     let id = Id::new(("module", module as u8, slot.map(|s| format!("{s:?}")).unwrap_or_default()));
     let resp = ui.interact(rect, id, Sense::click_and_drag());
-    let mut mc = ModuleCtx {
-        an: &mut viz.analyzer,
-        s,
-        pal,
-        src,
-        env,
-        st: &mut viz.st,
-        module,
-    };
+    let mut mc = ModuleCtx { an: &mut viz.analyzer, s, pal, src, env, st: &mut viz.st, module };
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(id));
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     draw_module(&mut child, rect, &resp, &mut mc);
@@ -303,10 +302,12 @@ pub fn module_frame(
         if button(ui, max_label, "Maximize / restore (double-click)") {
             mc.st.maximized = if mc.st.maximized == Some(module) { None } else { Some(module) };
         }
-        if slot.is_some() && slot != Some(SlotRef::Single) && button(ui, "^", "Pop out into its own window") {
-            if !mc.s.layout.popped_out.contains(&module) {
-                mc.s.layout.popped_out.push(module);
-            }
+        if slot.is_some()
+            && slot != Some(SlotRef::Single)
+            && button(ui, "^", "Pop out into its own window")
+            && !mc.s.layout.popped_out.contains(&module)
+        {
+            mc.s.layout.popped_out.push(module);
         }
         if button(ui, "F", "Freeze (Ctrl+click)") {
             mc.st.toggle_freeze(module);
@@ -361,7 +362,8 @@ pub fn module_frame(
                     }
                 }
                 SlotRef::Grid(i) => {
-                    if ui.button("Clear cell").clicked() {
+                    let clicked = ui.button("Clear cell").clicked();
+                    if clicked {
                         if let Some(g) = mc.s.layout.grid.get_mut(i) {
                             *g = None;
                         }
@@ -377,4 +379,34 @@ pub fn module_frame(
             ui.close_menu();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn studio_layout_never_panics_on_small_or_invalid_windows() {
+        for (w, h) in [(0.0, 0.0), (10.0, 10.0), (50.0, 40.0), (100.0, 80.0), (300.0, 200.0)] {
+            let body = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, h));
+            for &(right_width, top_weight) in
+                &[(2.0, 0.38), (0.0, 0.0), (1000.0, 1.0), (f32::NAN, f32::NAN), (f32::INFINITY, f32::NEG_INFINITY)]
+            {
+                let (top, main, side, right) = studio_rects(body, 4.0, right_width, top_weight);
+                for r in [top, main, side, right] {
+                    assert!(r.min.x.is_finite() && r.min.y.is_finite(), "{r:?}");
+                    assert!(r.max.x.is_finite() && r.max.y.is_finite(), "{r:?}");
+                    assert!(r.width() >= 0.0 && r.height() >= 0.0, "{r:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn safe_clamp_handles_inverted_range() {
+        assert_eq!(safe_clamp(500.0, 60.0, 50.0), 50.0);
+        assert_eq!(safe_clamp(-10.0, 60.0, -30.0), 0.0);
+        assert_eq!(safe_clamp(f32::NAN, 10.0, 20.0), 10.0);
+        assert_eq!(safe_clamp(5.0, 0.0, 10.0), 5.0);
+    }
 }

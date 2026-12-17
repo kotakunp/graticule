@@ -32,12 +32,7 @@ pub struct History {
 
 impl History {
     fn new() -> Self {
-        Self {
-            main: vec![[0.0; 2]; HISTORY_LEN],
-            aux: vec![[0.0; 2]; HISTORY_LEN],
-            write: 0,
-            total: 0,
-        }
+        Self { main: vec![[0.0; 2]; HISTORY_LEN], aux: vec![[0.0; 2]; HISTORY_LEN], write: 0, total: 0 }
     }
 
     #[inline]
@@ -99,14 +94,7 @@ pub struct Pitch {
 
 impl Pitch {
     fn new() -> Self {
-        Self {
-            yin: Yin::new(4096),
-            estimate: None,
-            recent: VecDeque::new(),
-            freq: None,
-            signal: Signal::Mid,
-            sr: 0.0,
-        }
+        Self { yin: Yin::new(4096), estimate: None, recent: VecDeque::new(), freq: None, signal: Signal::Mid, sr: 0.0 }
     }
 
     fn update(&mut self, h: &History, sr: f32, signal: Signal) {
@@ -130,7 +118,7 @@ impl Pitch {
                     self.recent.pop_front();
                 }
                 let mut v: Vec<f32> = self.recent.iter().copied().collect();
-                v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                v.sort_by(f32::total_cmp);
                 self.freq = Some(v[v.len() / 2]);
             }
             _ => {
@@ -145,7 +133,7 @@ impl Pitch {
 pub struct PeerView {
     pub peer: Arc<PeerShared>,
     pub name: String,
-    pub color: egui::Color32,
+    pub color: ecolor::Color32,
     pub enabled: bool,
 }
 
@@ -227,12 +215,12 @@ impl Analyzer {
 
     /// Discards frames that were queued while the window was closed.
     pub fn flush(&mut self, source: &SourceShared) {
-        if let Ok(mut c) = source.frames.lock() {
-            let n = c.slots();
-            if let Ok(chunk) = c.read_chunk(n) {
-                chunk.commit_all();
-            }
+        let mut c = crate::lock(&source.frames);
+        let n = c.slots();
+        if let Ok(chunk) = c.read_chunk(n) {
+            chunk.commit_all();
         }
+        drop(c);
         self.pending.clear();
         self.burst = 0.0;
         self.last_update = None;
@@ -249,12 +237,7 @@ impl Analyzer {
                 v.name = p.name();
                 v.color = p.color();
             } else {
-                self.peers.push(PeerView {
-                    name: p.name(),
-                    color: p.color(),
-                    enabled: true,
-                    peer: p,
-                });
+                self.peers.push(PeerView { name: p.name(), color: p.color(), enabled: true, peer: p });
             }
         }
     }
@@ -264,20 +247,9 @@ impl Analyzer {
     }
 
     /// Drains new audio and updates the analyses of the visible, non-frozen modules.
-    pub fn update(
-        &mut self,
-        ctx: &egui::Context,
-        source: &SourceShared,
-        s: &VizSettings,
-        visible: &[ModuleKind],
-        frozen: &[ModuleKind],
-    ) {
+    pub fn update(&mut self, source: &SourceShared, s: &VizSettings, visible: &[ModuleKind], frozen: &[ModuleKind]) {
         let t0 = Instant::now();
-        let dt = self
-            .last_update
-            .map(|t| (t0 - t).as_secs_f32())
-            .unwrap_or(1.0 / 60.0)
-            .clamp(0.001, 0.25);
+        let dt = self.last_update.map(|t| (t0 - t).as_secs_f32()).unwrap_or(1.0 / 60.0).clamp(0.001, 0.25);
         if let Some(t) = self.last_update {
             let ms = (t0 - t).as_secs_f32() * 1000.0;
             self.perf.frame_ms += (ms - self.perf.frame_ms) * 0.1;
@@ -293,8 +265,8 @@ impl Analyzer {
         self.channels = source.channels();
         let show = |m: ModuleKind| visible.contains(&m) && !frozen.contains(&m);
         let need_wave = show(ModuleKind::Waveform);
-        let need_vu = visible.contains(&ModuleKind::Vu);
-        let need_levels = visible.contains(&ModuleKind::Loudness) || visible.contains(&ModuleKind::Vu);
+        let need_vu = show(ModuleKind::Vu);
+        let need_levels = show(ModuleKind::Loudness) || show(ModuleKind::Vu);
 
         self.peer_scan += dt;
         if self.peer_scan > 0.5 {
@@ -306,7 +278,8 @@ impl Analyzer {
         self.recorder.configure(s.general.clip_buffer, s.general.clip_seconds, sr);
         let transport = &source.transport;
         let mut arrived = 0usize;
-        if let Ok(mut consumer) = source.frames.lock() {
+        {
+            let mut consumer = crate::lock(&source.frames);
             let available = consumer.slots();
             if let Ok(chunk) = consumer.read_chunk(available) {
                 let (a, b) = chunk.as_slices();
@@ -378,20 +351,15 @@ impl Analyzer {
         let has_sc = source.has_sidechain.load(Ordering::Relaxed);
 
         let need_pitch = (show(ModuleKind::Tuner))
-            || (show(ModuleKind::Oscilloscope)
-                && (s.scope.trigger == crate::settings::Trigger::Pitch || s.scope.show_pitch));
+            || (show(ModuleKind::Oscilloscope) && (s.scope.trigger == crate::settings::Trigger::Pitch || s.scope.show_pitch));
         if need_pitch {
-            let sig = if show(ModuleKind::Tuner) {
-                s.tuner.signal
-            } else {
-                s.scope.channels.primary()
-            };
+            let sig = if show(ModuleKind::Tuner) { s.tuner.signal } else { s.scope.channels.primary() };
             self.pitch.update(&self.history, sr, sig);
         }
         if need_levels {
             self.levels.update(&self.history, source, &s.loudness, sr, dt);
         }
-        if show(ModuleKind::Vu) {
+        if need_vu {
             self.vu.update(&s.vu, dt);
         }
         if show(ModuleKind::Tuner) {
@@ -403,27 +371,15 @@ impl Analyzer {
             } else {
                 Vec::new()
             };
-            self.spectrum
-                .update(&self.history, &s.spectrum, sr, dt, has_sc && s.spectrum.sidechain_overlay, &peers);
+            self.spectrum.update(&self.history, &s.spectrum, sr, dt, has_sc && s.spectrum.sidechain_overlay, &peers);
         }
         if show(ModuleKind::Spectrogram) {
-            self.spectrogram.update(ctx, &self.history, new_frames, &s.spectrogram, sr);
+            self.spectrogram.update(&self.history, new_frames, &s.spectrogram, sr);
         }
         if show(ModuleKind::Oscilloscope) {
-            let peers: Vec<&PeerView> = if s.scope.instance_layers {
-                self.peers.iter().filter(|p| p.enabled && p.peer.is_active()).collect()
-            } else {
-                Vec::new()
-            };
-            self.scope.update(
-                &self.history,
-                &s.scope,
-                sr,
-                transport,
-                &self.pitch,
-                has_sc && s.scope.sidechain_layer,
-                &peers,
-            );
+            let peers: Vec<&PeerView> =
+                if s.scope.instance_layers { self.peers.iter().filter(|p| p.enabled && p.peer.is_active()).collect() } else { Vec::new() };
+            self.scope.update(&self.history, &s.scope, sr, transport, &self.pitch, has_sc && s.scope.sidechain_layer, &peers);
         }
         if show(ModuleKind::Stereometer) {
             self.stereo.update(&self.history, &s.stereo, sr, dt);
@@ -456,7 +412,36 @@ fn pace(burst: &mut f32, acc: &mut f64, arrived: usize, backlog: usize, sr: f32,
 
 #[cfg(test)]
 mod tests {
-    use super::pace;
+    use super::*;
+    use crate::tap::AudioTap;
+
+    fn feed(tap: &mut AudioTap, an: &mut Analyzer, src: &SourceShared, settings: &VizSettings, frozen: &[ModuleKind]) {
+        tap.process(4096, 2, |_, i| (std::f32::consts::TAU * 1000.0 * i as f32 / 48_000.0).sin() * 0.5, 0, |_, _| 0.0);
+        an.update(src, settings, &[ModuleKind::Spectrogram, ModuleKind::Loudness], frozen);
+    }
+
+    #[test]
+    fn frozen_modules_do_not_update_until_unfrozen() {
+        let (mut tap, src) = AudioTap::new(48_000.0, 2);
+        let settings = VizSettings::default();
+        let mut an = Analyzer::new();
+        let both = [ModuleKind::Spectrogram, ModuleKind::Loudness];
+
+        feed(&mut tap, &mut an, &src, &settings, &both);
+        assert_eq!(an.spectrogram.produced(), 0);
+        assert_eq!(an.spectrogram.filled, 0);
+        assert_eq!(an.levels.peak_db[0], -200.0);
+        assert_eq!(an.levels.rms_db[0], -200.0);
+
+        feed(&mut tap, &mut an, &src, &settings, &both);
+        assert_eq!(an.spectrogram.produced(), 0);
+        assert_eq!(an.levels.peak_db[0], -200.0);
+
+        feed(&mut tap, &mut an, &src, &settings, &[]);
+        assert!(an.spectrogram.produced() > 0);
+        assert!(an.levels.peak_db[0] > -200.0);
+        assert!(an.levels.rms_db[0] > -200.0);
+    }
 
     #[test]
     fn pacing_spreads_bursts_evenly() {

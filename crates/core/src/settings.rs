@@ -3,7 +3,7 @@
 
 use crate::dsp::WindowKind;
 use crate::theme::{ColorMap, Theme};
-use egui::Color32;
+use ecolor::Color32;
 use serde::{Deserialize, Serialize};
 
 macro_rules! labeled_enum {
@@ -495,13 +495,7 @@ pub struct VuSettings {
 
 impl Default for VuSettings {
     fn default() -> Self {
-        Self {
-            kind: VuKind::Vu,
-            channel: VuChannel::Stereo,
-            calibration_dbfs: -18.0,
-            peak_dbfs: -6.0,
-            clip_dbfs: -0.5,
-        }
+        Self { kind: VuKind::Vu, channel: VuChannel::Stereo, calibration_dbfs: -18.0, peak_dbfs: -6.0, clip_dbfs: -0.5 }
     }
 }
 
@@ -515,11 +509,7 @@ pub struct TunerSettings {
 
 impl Default for TunerSettings {
     fn default() -> Self {
-        Self {
-            signal: Signal::Mid,
-            a4_hz: 440.0,
-            show_history: true,
-        }
+        Self { signal: Signal::Mid, a4_hz: 440.0, show_history: true }
     }
 }
 
@@ -536,14 +526,7 @@ pub struct HistorySettings {
 
 impl Default for HistorySettings {
     fn default() -> Self {
-        Self {
-            span_s: 60.0,
-            min_db: -54.0,
-            max_db: 0.0,
-            show_momentary: true,
-            show_short_term: true,
-            show_integrated: true,
-        }
+        Self { span_s: 60.0, min_db: -54.0, max_db: 0.0, show_momentary: true, show_short_term: true, show_integrated: true }
     }
 }
 
@@ -628,12 +611,7 @@ impl Default for LayoutSettings {
             studio_right: ModuleKind::Loudness,
             studio_top_weight: 0.38,
             studio_right_width: 210.0,
-            quad: [
-                ModuleKind::Spectrogram,
-                ModuleKind::Waveform,
-                ModuleKind::Spectrum,
-                ModuleKind::Stereometer,
-            ],
+            quad: [ModuleKind::Spectrogram, ModuleKind::Waveform, ModuleKind::Spectrum, ModuleKind::Stereometer],
             quad_loudness_overlay: true,
             bar: vec![
                 slot(ModuleKind::Waveform, 2.0),
@@ -668,12 +646,7 @@ pub struct OscSettings {
 
 impl Default for OscSettings {
     fn default() -> Self {
-        Self {
-            enabled: false,
-            host: "127.0.0.1".to_owned(),
-            port: 9000,
-            rate_hz: 30.0,
-        }
+        Self { enabled: false, host: "127.0.0.1".to_owned(), port: 9000, rate_hz: 30.0 }
     }
 }
 

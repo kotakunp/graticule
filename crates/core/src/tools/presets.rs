@@ -3,6 +3,7 @@
 use crate::settings::VizSettings;
 use crate::theme::{ColorMap, Theme};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub fn config_dir() -> PathBuf {
     dirs::config_dir().unwrap_or_else(std::env::temp_dir).join("Graticule")
@@ -12,12 +13,57 @@ pub fn presets_dir() -> PathBuf {
     config_dir().join("presets")
 }
 
+fn is_windows_reserved(name: &str) -> bool {
+    let stem = name.trim_end_matches([' ', '.']);
+    let upper = stem.to_ascii_uppercase();
+    match upper.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        _ => {
+            let bytes = upper.as_bytes();
+            bytes.len() == 4 && (upper.starts_with("COM") || upper.starts_with("LPT")) && matches!(bytes[3], b'1'..=b'9')
+        }
+    }
+}
+
+/// Sanitizes a user-supplied name into a safe file stem on all platforms. Names that Windows
+/// treats as devices (CON, NUL, COM1, ...) are prefixed with an underscore.
+pub fn sanitize_file_stem(name: &str, extra_punctuation: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | ' ') || extra_punctuation.contains(c) { c } else { '_' })
+        .collect();
+    let mut s = s.trim().trim_end_matches([' ', '.']).to_owned();
+    if is_windows_reserved(&s) {
+        s.insert(0, '_');
+    }
+    s
+}
+
 fn sanitize(name: &str) -> String {
-    name.chars()
-        .map(|c| if c.is_alphanumeric() || " -_()".contains(c) { c } else { '_' })
-        .collect::<String>()
-        .trim()
-        .to_owned()
+    sanitize_file_stem(name, "()")
+}
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Writes `bytes` to `path` via a uniquely named temporary file in the same folder and an atomic
+/// rename, so a crash or concurrent reader never sees a half-written file.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let file_name = path.file_name().ok_or_else(|| "Path has no file name".to_owned())?;
+    let mut tmp_name = file_name.to_os_string();
+    tmp_name.push(format!(".{}.{}.tmp", std::process::id(), TMP_COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let tmp = path.with_file_name(tmp_name);
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
 }
 
 pub fn list_presets() -> Vec<String> {
@@ -42,11 +88,8 @@ pub fn preset_path(name: &str) -> PathBuf {
 }
 
 pub fn save_to(path: &Path, s: &VizSettings) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
     let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    write_atomic(path, json.as_bytes())
 }
 
 pub fn load_from(path: &Path) -> Result<VizSettings, String> {
@@ -79,29 +122,21 @@ pub fn has_default_preset() -> bool {
 }
 
 pub fn load_custom_themes() -> Vec<Theme> {
-    std::fs::read_to_string(config_dir().join("themes.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(config_dir().join("themes.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 pub fn save_custom_themes(t: &[Theme]) -> Result<(), String> {
-    std::fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(t).map_err(|e| e.to_string())?;
-    std::fs::write(config_dir().join("themes.json"), json).map_err(|e| e.to_string())
+    write_atomic(&config_dir().join("themes.json"), json.as_bytes())
 }
 
 pub fn load_custom_maps() -> Vec<ColorMap> {
-    std::fs::read_to_string(config_dir().join("colormaps.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(config_dir().join("colormaps.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 pub fn save_custom_maps(m: &[ColorMap]) -> Result<(), String> {
-    std::fs::create_dir_all(config_dir()).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(m).map_err(|e| e.to_string())?;
-    std::fs::write(config_dir().join("colormaps.json"), json).map_err(|e| e.to_string())
+    write_atomic(&config_dir().join("colormaps.json"), json.as_bytes())
 }
 
 #[cfg(test)]
@@ -125,5 +160,29 @@ mod tests {
         let s: VizSettings = serde_json::from_str(r#"{"spectrum":{"slope":1.5}}"#).unwrap();
         assert_eq!(s.spectrum.slope, 1.5);
         assert_eq!(s.spectrum.fft_size, crate::settings::SpectrumSettings::default().fft_size);
+    }
+
+    #[test]
+    fn names_handle_reserved_and_invalid_characters() {
+        assert_eq!(sanitize("CON"), "_CON");
+        assert_eq!(sanitize("com1"), "_com1");
+        assert_eq!(sanitize("LPT9 "), "_LPT9");
+        assert_eq!(sanitize("COM10"), "COM10");
+        assert_eq!(sanitize("a/b:c"), "a_b_c");
+        assert_eq!(sanitize("  "), "");
+        assert_eq!(sanitize("My (preset)"), "My (preset)");
+        assert_eq!(sanitize_file_stem("../evil", ""), "___evil");
+    }
+
+    #[test]
+    fn atomic_write_replaces_existing_file() {
+        let dir = std::env::temp_dir().join(format!("graticule-atomic-{}", std::process::id()));
+        let path = dir.join("file.json");
+        write_atomic(&path, b"first").unwrap();
+        write_atomic(&path, b"second").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name() != "file.json").collect();
+        assert!(leftovers.is_empty(), "temporary files left behind");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

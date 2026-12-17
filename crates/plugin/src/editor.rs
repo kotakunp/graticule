@@ -1,10 +1,10 @@
 //! Plugin editor: hosts the shared Graticule interface in the plugin window.
 
-use crate::{peer_name, GraticuleParams, ServerConfig, Shared, Variant};
+use crate::{lock, peer_name, GraticuleParams, ServerConfig, Shared, Variant};
 use graticule_core::egui::{self, vec2, RichText, Ui};
 use graticule_core::net::ServerStream;
 use graticule_core::settings::VizSettings;
-use graticule_core::ui::{EnvInfo, HostKind, HostRequest, HostUi, Viz};
+use graticule_core::ui::{EnvInfo, HostKind, HostUi, Viz};
 use nih_plug::prelude::Editor;
 use nih_plug_egui::create_egui_editor;
 use nih_plug_egui::resizable_window::ResizableWindow;
@@ -20,15 +20,13 @@ struct PluginHost {
 
 impl PluginHost {
     fn restart_server(&self, cfg: &ServerConfig) {
-        let mut server = self.shared.server.lock().unwrap();
-        let mut slot = self.shared.net.lock().unwrap();
+        let mut server = lock(&self.shared.server);
+        let mut slot = lock(&self.shared.net);
         if cfg.enabled {
             let target = cfg.target(&self.shared.peer.name());
             match server.as_ref() {
                 Some(s) => {
-                    if let Ok(mut t) = s.target.lock() {
-                        *t = target;
-                    }
+                    *lock(&s.target) = target;
                 }
                 None => {
                     let (stream, producer) = ServerStream::start(self.shared.src.clone(), target);
@@ -49,11 +47,13 @@ impl HostUi for PluginHost {
             return;
         }
         let cfg = self.params.server.read().map(|c| c.clone()).unwrap_or_default();
-        let server = self.shared.server.lock().unwrap();
+        let server = lock(&self.shared.server);
         let (text, color, tip) = match server.as_ref() {
-            None => ("SERVER OFF".to_owned(), egui::Color32::GRAY, "Streaming is disabled. Enable it in Settings > Audio Server.".to_owned()),
+            None => {
+                ("SERVER OFF".to_owned(), egui::Color32::GRAY, "Streaming is disabled. Enable it in Settings > Audio Server.".to_owned())
+            }
             Some(s) => {
-                let err = s.error.lock().ok().and_then(|e| e.clone());
+                let err = lock(&s.error).clone();
                 match err {
                     Some(e) => ("SERVER ERROR".to_owned(), egui::Color32::from_rgb(230, 80, 70), e),
                     None if s.sending.load(Ordering::Relaxed) => (
@@ -133,12 +133,7 @@ pub fn create<V: Variant>(params: Arc<GraticuleParams>, shared: Arc<Shared>) -> 
     let egui_state = params.editor_state.clone();
     let state = EditorState {
         viz: Viz::new(),
-        host: PluginHost {
-            shared: shared.clone(),
-            params: params.clone(),
-            server: V::SERVER,
-            plugin_name: V::NAME,
-        },
+        host: PluginHost { shared: shared.clone(), params: params.clone(), server: V::SERVER, plugin_name: V::NAME },
     };
     create_egui_editor(
         params.editor_state.clone(),
@@ -165,20 +160,11 @@ pub fn create<V: Variant>(params: Arc<GraticuleParams>, shared: Arc<Shared>) -> 
                 native_popouts: false,
                 source_label: format!("Plugin input, {channels} channel{}{sc}", if channels == 1 { "" } else { "s" }),
                 plugin_name: state.host.plugin_name.to_owned(),
+                background_alpha: 1.0,
             };
-            ResizableWindow::new("graticule-window")
-                .min_size(vec2(260.0, 160.0))
-                .show(ctx, egui_state.as_ref(), |ui| {
-                    state.viz.ui(ui, &mut s, &shared.src, &env, &mut state.host);
-                });
-            for req in state.viz.take_host_requests() {
-                let what = match req {
-                    HostRequest::ToggleFullscreen => "Fullscreen",
-                    HostRequest::Screenshot => "Screenshots",
-                    HostRequest::ToggleAlwaysOnTop => "Always on top",
-                };
-                state.viz.toast(format!("{what} is available in the standalone app"));
-            }
+            ResizableWindow::new("graticule-window").min_size(vec2(260.0, 160.0)).show(ctx, egui_state.as_ref(), |ui| {
+                state.viz.ui(ui, &mut s, &shared.src, &env, &mut state.host);
+            });
             if s != before {
                 if let Ok(mut w) = params.settings.write() {
                     *w = s;

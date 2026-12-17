@@ -19,17 +19,7 @@ pub struct WaveCol {
 
 impl Default for WaveCol {
     fn default() -> Self {
-        Self {
-            min: 0.0,
-            max: 0.0,
-            min2: 0.0,
-            max2: 0.0,
-            rms: 0.0,
-            bands: [0.0; 3],
-            beat: f32::NAN,
-            frame: 0,
-            valid: false,
-        }
+        Self { min: 0.0, max: 0.0, min2: 0.0, max2: 0.0, rms: 0.0, bands: [0.0; 3], beat: f32::NAN, frame: 0, valid: false }
     }
 }
 
@@ -47,17 +37,7 @@ struct Acc {
 
 impl Acc {
     fn new() -> Self {
-        Self {
-            min: f32::MAX,
-            max: f32::MIN,
-            min2: f32::MAX,
-            max2: f32::MIN,
-            sq: 0.0,
-            bands: [0.0; 3],
-            n: 0,
-            beat: f32::NAN,
-            frame: 0,
-        }
+        Self { min: f32::MAX, max: f32::MIN, min2: f32::MAX, max2: f32::MIN, sq: 0.0, bands: [0.0; 3], n: 0, beat: f32::NAN, frame: 0 }
     }
 }
 

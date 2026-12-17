@@ -142,11 +142,7 @@ pub struct FreqAxis {
 impl FreqAxis {
     pub fn new(scale: FreqScale, min: f32, max: f32) -> Self {
         let min = min.max(1.0);
-        Self {
-            scale,
-            min,
-            max: max.max(min * 1.01),
-        }
+        Self { scale, min, max: max.max(min * 1.01) }
     }
 
     #[inline]
@@ -218,7 +214,7 @@ pub struct Noise(pub u32);
 
 impl Noise {
     #[inline]
-    pub fn next(&mut self) -> f32 {
+    pub fn sample(&mut self) -> f32 {
         let mut x = self.0;
         x ^= x << 13;
         x ^= x >> 17;

@@ -78,3 +78,94 @@ pub fn export_csv(path: &Path, log: &[LogEntry]) -> Result<(), String> {
     }
     std::fs::write(path, t).map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn platform(name: &str, target: f32, limit: f32, boosts: bool) -> Platform {
+        Platform { name: name.to_owned(), target_lufs: target, true_peak_limit: limit, boosts }
+    }
+
+    fn snapshot(integrated: f32, true_peak: f32) -> LoudnessSnapshot {
+        LoudnessSnapshot {
+            momentary: integrated + 2.0,
+            short_term: integrated + 1.0,
+            integrated,
+            range: 4.5,
+            momentary_max: integrated + 3.0,
+            short_term_max: integrated + 2.0,
+            true_peak,
+            sample_peak: true_peak + 0.5,
+            measured_s: 61.5,
+        }
+    }
+
+    #[test]
+    fn platform_gains_respect_boost_switch_and_limits() {
+        let s = snapshot(-18.0, -2.0);
+        let platforms =
+            [platform("Boost", -14.0, -1.0, true), platform("CutOnly", -14.0, -1.0, false), platform("QuietTarget", -24.0, -1.0, false)];
+        let r = platform_results(&s, &platforms);
+        assert_eq!(r.len(), 3);
+
+        assert!((r[0].gain - 4.0).abs() < 1e-5);
+        assert!((r[0].true_peak_after - 2.0).abs() < 1e-5);
+        assert!(r[0].over_limit);
+
+        assert_eq!(r[1].gain, 0.0);
+        assert!((r[1].true_peak_after + 2.0).abs() < 1e-5);
+        assert!(!r[1].over_limit);
+
+        assert!((r[2].gain + 6.0).abs() < 1e-5);
+        assert_eq!(r[2].limit, -1.0);
+
+        // A quiet mix is only turned up by platforms that allow boosts.
+        let quiet = snapshot(-30.0, -6.0);
+        let r = platform_results(&quiet, &[platform("Boost", -14.0, -1.0, true), platform("CutOnly", -14.0, -1.0, false)]);
+        assert!((r[0].gain - 16.0).abs() < 1e-5);
+        assert_eq!(r[1].gain, 0.0);
+    }
+
+    #[test]
+    fn non_finite_snapshot_does_not_produce_garbage_results() {
+        let s = snapshot(f32::NEG_INFINITY, -3.0);
+        let r = platform_results(&s, &[platform("A", -14.0, -1.0, true)]);
+        assert_eq!(r[0].gain, 0.0);
+        assert!((r[0].true_peak_after + 3.0).abs() < 1e-5);
+        assert!(!r[0].over_limit);
+
+        let s = snapshot(-16.0, f32::INFINITY);
+        let r = platform_results(&s, &[platform("A", -14.0, -1.0, false)]);
+        assert!(!r[0].over_limit);
+    }
+
+    #[test]
+    fn summary_lists_measurements_and_over_limit_platforms() {
+        let s = snapshot(-18.0, -2.0);
+        let platforms = [platform("Boost", -14.0, -1.0, true), platform("CutOnly", -14.0, -1.0, false)];
+        let text = summary_text("Mix.wav", &s, &platforms);
+        assert!(text.contains("Mix.wav"));
+        assert!(text.contains("Integrated"));
+        assert!(text.contains("-18.0 LUFS"));
+        assert!(text.contains("Boost"));
+        assert!(text.contains("over limit"));
+        assert_eq!(text.matches("over limit").count(), 1);
+    }
+
+    #[test]
+    fn csv_export_writes_values_and_blank_non_finite_fields() {
+        let log = [
+            LogEntry { momentary: -10.25, short_term: -11.5, integrated: -12.0 },
+            LogEntry { momentary: f32::NEG_INFINITY, short_term: -11.0, integrated: -12.0 },
+        ];
+        let path = std::env::temp_dir().join(format!("graticule-report-{}.csv", std::process::id()));
+        export_csv(&path, &log).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "time_s,momentary_lufs,short_term_lufs,integrated_lufs");
+        assert_eq!(lines[1], "0.0,-10.25,-11.50,-12.00");
+        assert_eq!(lines[2], "0.1,,-11.00,-12.00");
+    }
+}

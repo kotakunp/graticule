@@ -39,13 +39,8 @@ fn guides(p: &Painter, pal: &Pal, mode: StereoMode, center: Pos2, radius: f32) {
     match mode {
         StereoMode::Lissajous | StereoMode::Scaled => {
             let d = radius;
-            let diamond = vec![
-                center + vec2(0.0, -d),
-                center + vec2(d, 0.0),
-                center + vec2(0.0, d),
-                center + vec2(-d, 0.0),
-                center + vec2(0.0, -d),
-            ];
+            let diamond =
+                vec![center + vec2(0.0, -d), center + vec2(d, 0.0), center + vec2(0.0, d), center + vec2(-d, 0.0), center + vec2(0.0, -d)];
             p.add(Shape::line(diamond, stroke(1.0, g)));
             p.circle_stroke(center, radius * 0.5, stroke(1.0, g));
             p.line_segment([center + vec2(0.0, -d), center + vec2(0.0, d)], stroke(1.0, gs));
@@ -256,20 +251,18 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
             for (i, &c) in an.correlation_history.iter().enumerate() {
                 if c < 0.0 {
                     let x = r.right() - (n - 1 - i) as f32 / cap * r.width();
-                    draw::add_rect(&mut mesh, Rect::from_min_max(pos2(x - 0.5, mid), pos2(x + 0.5, mid - c * r.height() * 0.48)), with_alpha(pal.bad, 0.7));
+                    draw::add_rect(
+                        &mut mesh,
+                        Rect::from_min_max(pos2(x - 0.5, mid), pos2(x + 0.5, mid - c * r.height() * 0.48)),
+                        with_alpha(pal.bad, 0.7),
+                    );
                 }
             }
             p.add(mesh);
         }
         draw::small(&p, pos2(r.left() + 3.0, r.top() + 1.0), Align2::LEFT_TOP, "correlation, 30 s", pal.dim);
     }
-    draw::small(
-        &p,
-        pos2(body.left(), body.top()),
-        Align2::LEFT_TOP,
-        format!("width {:.0}%", an.width * 100.0),
-        pal.dim,
-    );
+    draw::small(&p, pos2(body.left(), body.top()), Align2::LEFT_TOP, format!("width {:.0}%", an.width * 100.0), pal.dim);
 
     if mc.hover_enabled() {
         if let Some(pos) = resp.hover_pos() {

@@ -42,15 +42,7 @@ impl Biquad {
             FilterKind::Highpass => ((1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0),
             FilterKind::Bandpass => (alpha, 0.0, -alpha),
         };
-        Self {
-            b0: b0 / a0,
-            b1: b1 / a0,
-            b2: b2 / a0,
-            a1: -2.0 * cos / a0,
-            a2: (1.0 - alpha) / a0,
-            z1: 0.0,
-            z2: 0.0,
-        }
+        Self { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: -2.0 * cos / a0, a2: (1.0 - alpha) / a0, z1: 0.0, z2: 0.0 }
     }
 
     /// Replaces the coefficients but keeps the filter state, for click-free parameter changes.
@@ -112,12 +104,7 @@ pub enum WindowKind {
 }
 
 impl WindowKind {
-    pub const ALL: &'static [WindowKind] = &[
-        WindowKind::Hann,
-        WindowKind::BlackmanHarris,
-        WindowKind::FlatTop,
-        WindowKind::Rectangular,
-    ];
+    pub const ALL: &'static [WindowKind] = &[WindowKind::Hann, WindowKind::BlackmanHarris, WindowKind::FlatTop, WindowKind::Rectangular];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -132,12 +119,9 @@ impl WindowKind {
         let x = 2.0 * PI * i as f32 / n as f32;
         match self {
             WindowKind::Hann => 0.5 - 0.5 * x.cos(),
-            WindowKind::BlackmanHarris => {
-                0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos() - 0.01168 * (3.0 * x).cos()
-            }
+            WindowKind::BlackmanHarris => 0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos() - 0.01168 * (3.0 * x).cos(),
             WindowKind::FlatTop => {
-                0.21557895 - 0.41663158 * x.cos() + 0.277263158 * (2.0 * x).cos()
-                    - 0.083578947 * (3.0 * x).cos()
+                0.21557895 - 0.41663158 * x.cos() + 0.27726316 * (2.0 * x).cos() - 0.083578947 * (3.0 * x).cos()
                     + 0.006947368 * (4.0 * x).cos()
             }
             WindowKind::Rectangular => 1.0,
@@ -187,9 +171,7 @@ impl Fft {
             n += 1;
         }
         self.input[n..].fill(0.0);
-        let _ = self
-            .fft
-            .process_with_scratch(&mut self.input, &mut self.output, &mut self.scratch);
+        let _ = self.fft.process_with_scratch(&mut self.input, &mut self.output, &mut self.scratch);
         let nn = self.norm * self.norm;
         for (p, c) in self.power.iter_mut().zip(self.output.iter()) {
             *p = c.norm_sqr() * nn;
@@ -270,18 +252,10 @@ enum Pick {
 }
 
 /// Precomputed mapping from FFT bins to grid points.
+#[derive(Default)]
 pub struct GridMap {
     key: (usize, u32),
     picks: Vec<Pick>,
-}
-
-impl Default for GridMap {
-    fn default() -> Self {
-        Self {
-            key: (0, 0),
-            picks: Vec::new(),
-        }
-    }
 }
 
 impl GridMap {
@@ -322,9 +296,7 @@ impl GridMap {
         for (o, p) in out.iter_mut().zip(self.picks.iter()) {
             *o = match *p {
                 Pick::Range(a, b) => {
-                    let m = power[a as usize..=b as usize]
-                        .iter()
-                        .fold(0.0f32, |m, &v| m.max(v));
+                    let m = power[a as usize..=b as usize].iter().fold(0.0f32, |m, &v| m.max(v));
                     crate::util::power_to_db(m)
                 }
                 Pick::Interp(c) => {
@@ -336,10 +308,7 @@ impl GridMap {
                     let p3 = db(i + 2);
                     let t2 = t * t;
                     let t3 = t2 * t;
-                    0.5 * ((2.0 * p1)
-                        + (-p0 + p2) * t
-                        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
-                        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+                    0.5 * ((2.0 * p1) + (-p0 + p2) * t + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
                 }
                 Pick::Above => SILENCE_DB,
             };
@@ -349,9 +318,7 @@ impl GridMap {
 
 /// Spectral tilt in dB for each grid point (0 dB at 1 kHz).
 pub fn slope_curve(db_per_octave: f32) -> Vec<f32> {
-    (0..GRID_N)
-        .map(|i| db_per_octave * (grid_freq(i as f32) / 1000.0).log2())
-        .collect()
+    (0..GRID_N).map(|i| db_per_octave * (grid_freq(i as f32) / 1000.0).log2()).collect()
 }
 
 /// Fractional-octave smoothing in the power domain (constant width on the log grid).
@@ -371,11 +338,7 @@ pub fn smooth_octaves(curve: &mut [f32], octaves: f32, scratch: &mut Vec<f64>) {
         let a = i.saturating_sub(half);
         let b = (i + half + 1).min(GRID_N);
         let mean = (scratch[b] - scratch[a]) / (b - a) as f64;
-        curve[i] = if mean > 1e-20 {
-            (10.0 * mean.log10()) as f32
-        } else {
-            SILENCE_DB
-        };
+        curve[i] = if mean > 1e-20 { (10.0 * mean.log10()) as f32 } else { SILENCE_DB };
     }
 }
 
@@ -395,11 +358,7 @@ const CROSSOVERS: [f32; 2] = [350.0, 2800.0];
 impl MultiFft {
     pub fn new(size: usize, multi: bool, window: WindowKind) -> Self {
         let size = size.clamp(256, 65536).next_power_of_two();
-        let sizes: Vec<usize> = if multi {
-            vec![size, (size / 4).max(256), (size / 16).max(256)]
-        } else {
-            vec![size]
-        };
+        let sizes: Vec<usize> = if multi { vec![size, (size / 4).max(256), (size / 16).max(256)] } else { vec![size] };
         Self {
             ffts: sizes.iter().map(|&s| Fft::new(s, window)).collect(),
             maps: sizes.iter().map(|_| GridMap::default()).collect(),
@@ -411,18 +370,11 @@ impl MultiFft {
     }
 
     pub fn matches(&self, size: usize, multi: bool, window: WindowKind) -> bool {
-        self.size == size.clamp(256, 65536).next_power_of_two()
-            && self.multi == multi
-            && self.window == window
+        self.size == size.clamp(256, 65536).next_power_of_two() && self.multi == multi && self.window == window
     }
 
     /// `get(n)` must return an iterator over the newest `n` samples, oldest first.
-    pub fn analyze<I: Iterator<Item = f32>>(
-        &mut self,
-        mut get: impl FnMut(usize) -> I,
-        sample_rate: f32,
-        out: &mut [f32],
-    ) {
+    pub fn analyze<I: Iterator<Item = f32>>(&mut self, mut get: impl FnMut(usize) -> I, sample_rate: f32, out: &mut [f32]) {
         for (k, fft) in self.ffts.iter_mut().enumerate() {
             fft.run(get(fft.size));
             let size = fft.size;
@@ -506,13 +458,7 @@ impl Yin {
         self.n == 0
     }
 
-    pub fn detect(
-        &mut self,
-        samples: impl Iterator<Item = f32>,
-        sample_rate: f32,
-        min_hz: f32,
-        max_hz: f32,
-    ) -> Option<PitchEstimate> {
+    pub fn detect(&mut self, samples: impl Iterator<Item = f32>, sample_rate: f32, min_hz: f32, max_hz: f32) -> Option<PitchEstimate> {
         let n = self.n;
         let w = n / 2;
         for (d, s) in self.buf.iter_mut().zip(samples) {
@@ -554,11 +500,7 @@ impl Yin {
             let et = self.prefix[tau + w] - self.prefix[tau];
             let d = (e0 + et - 2.0 * (self.corr[tau] * scale) as f64).max(0.0);
             running += d;
-            self.diff[tau] = if running > 0.0 {
-                (d * tau as f64 / running) as f32
-            } else {
-                1.0
-            };
+            self.diff[tau] = if running > 0.0 { (d * tau as f64 / running) as f32 } else { 1.0 };
         }
         let threshold = 0.15;
         let mut best = None;
@@ -577,9 +519,7 @@ impl Yin {
             Some(t) => t,
             None => {
                 // No dip under the threshold: take the global minimum if it's reasonably deep.
-                let (t, v) = (tau_min..tau_max)
-                    .map(|t| (t, self.diff[t]))
-                    .fold((0, f32::MAX), |a, b| if b.1 < a.1 { b } else { a });
+                let (t, v) = (tau_min..tau_max).map(|t| (t, self.diff[t])).fold((0, f32::MAX), |a, b| if b.1 < a.1 { b } else { a });
                 if v > 0.35 {
                     return None;
                 }
@@ -588,17 +528,9 @@ impl Yin {
         };
         let (x0, x1, x2) = (self.diff[tau - 1], self.diff[tau], self.diff[tau + 1]);
         let denom = x0 - 2.0 * x1 + x2;
-        let shift = if denom.abs() > 1e-9 {
-            (0.5 * (x0 - x2) / denom).clamp(-1.0, 1.0)
-        } else {
-            0.0
-        };
+        let shift = if denom.abs() > 1e-9 { (0.5 * (x0 - x2) / denom).clamp(-1.0, 1.0) } else { 0.0 };
         let period = tau as f32 + shift;
-        Some(PitchEstimate {
-            freq: sample_rate / period,
-            confidence: (1.0 - x1).clamp(0.0, 1.0),
-            period_samples: period,
-        })
+        Some(PitchEstimate { freq: sample_rate / period, confidence: (1.0 - x1).clamp(0.0, 1.0), period_samples: period })
     }
 }
 

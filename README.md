@@ -68,7 +68,10 @@ is saved with presets. Font credits are in `crates/core/assets/fonts/FONTS.md`.
 **Capture and files.** A rolling clip buffer of the last N seconds that you can save or drag straight
 into your DAW, continuous WAV recording, and offline analysis of an audio file (open it from the
 spectrum or report menus, or drop it on the standalone window) that produces a loudness report and
-can become a spectrum target. Reports can be copied as text or exported as text and CSV.
+can become a spectrum target. Clip saves and offline analysis run in the background so the
+interface stays responsive. Reports can be copied as text or exported as text and CSV. Config files
+are written atomically and carry a schema version, so a crash or an upgrade cannot leave a truncated
+profile behind.
 
 **Presets.** Save and load named presets, set a default preset for new instances.
 
@@ -83,8 +86,11 @@ scope traces and compare them by name and color.
 oscilloscope.
 
 **OSC output.** Send loudness, true peak, peak, RMS, correlation and transport state to lighting or
-streaming tools (`/lufs/momentary`, `/lufs/short_term`, `/lufs/integrated`, `/lufs/range`,
-`/true_peak`, `/peak/left`, `/peak/right`, `/rms/left`, `/rms/right`, `/correlation`, `/playing`).
+streaming tools. Addresses live under `/graticule` (or `/graticule/<instance>` when an instance
+name is set): `/graticule/lufs/momentary`, `/graticule/lufs/short_term`,
+`/graticule/lufs/integrated`, `/graticule/lufs/range`, `/graticule/true_peak`,
+`/graticule/peak/left`, `/graticule/peak/right`, `/graticule/rms/left`, `/graticule/rms/right`,
+`/graticule/correlation`, `/graticule/playing`.
 
 ### Standalone app
 
@@ -122,9 +128,17 @@ cargo xtask bundle graticule --release
 # Standalone app: target/release/graticule-app.exe
 cargo build -p graticule_app --release
 
-# Tests (loudness reference cases, VU/PPM ballistics, FFT, network streaming, CLI, config)
+# Tests (loudness reference cases, VU/PPM ballistics, FFT, network streaming, CLI, config,
+# recorder, presets, reports, layout and module registry)
 cargo test --workspace
+
+# Same checks as CI
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
 ```
+
+GitHub Actions runs formatting, Clippy and the test suite on Windows for every push to `main` and
+every pull request (`.github/workflows/ci.yml`).
 
 ## Installing the plugins
 
@@ -179,6 +193,9 @@ graticule-app [OPTIONS]
       --background        Open without taking keyboard focus
       --list-devices, --list-profiles, -h/--help, -V/--version
 ```
+
+Command-line overrides (source, layout, theme, size, ...) apply to the current session only; the
+saved profile keeps changes you make in the app, even if the app is running with overrides.
 
 Example: a borderless, always-on-top loudness meter for a second monitor:
 

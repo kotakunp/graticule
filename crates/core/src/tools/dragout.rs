@@ -35,14 +35,8 @@ pub fn drag_files(files: Vec<PathBuf>) -> Result<(), String> {
             }
         };
         let hwnd = NonZeroIsize::new(hwnd).ok_or("No window to drag from")?;
-        drag::start_drag(
-            &Hwnd(hwnd),
-            drag::DragItem::Files(files),
-            drag::Image::Raw(Vec::new()),
-            |_, _| {},
-            drag::Options::default(),
-        )
-        .map_err(|e| e.to_string())
+        drag::start_drag(&Hwnd(hwnd), drag::DragItem::Files(files), drag::Image::Raw(Vec::new()), |_, _| {}, drag::Options::default())
+            .map_err(|e| e.to_string())
     }
     #[cfg(not(windows))]
     {

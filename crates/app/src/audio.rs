@@ -8,13 +8,47 @@ use graticule_core::dsp::loudness::MAX_CHANNELS;
 use graticule_core::net::{ServerReceiver, StreamInfo};
 use graticule_core::tap::{AudioTap, SourceShared};
 use graticule_core::testsignal::{SignalGen, TestSignal};
+use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 fn now_ms() -> u64 {
     graticule_core::registry::now_ms()
+}
+
+/// Non-blocking handoff for the [`AudioTap`] shared by the capture callback and the silence
+/// keeper. If the other thread currently owns the tap, the caller skips its block instead of
+/// blocking (the capture callback must never wait on a lock).
+struct TapCell {
+    busy: AtomicBool,
+    tap: UnsafeCell<AudioTap>,
+}
+
+// SAFETY: `tap` is only accessed by the thread that successfully flips `busy` from false to true
+// with `compare_exchange`; the guard resets the flag on scope exit (including panics).
+unsafe impl Sync for TapCell {}
+
+impl TapCell {
+    fn new(tap: AudioTap) -> Self {
+        Self { busy: AtomicBool::new(false), tap: UnsafeCell::new(tap) }
+    }
+
+    fn try_with<R>(&self, f: impl FnOnce(&mut AudioTap) -> R) -> Option<R> {
+        if self.busy.compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed).is_err() {
+            return None;
+        }
+        struct Release<'a>(&'a AtomicBool);
+        impl Drop for Release<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::Release);
+            }
+        }
+        let _guard = Release(&self.busy);
+        // SAFETY: holding `busy` grants exclusive access to the tap.
+        Some(f(unsafe { &mut *self.tap.get() }))
+    }
 }
 
 /// Feeds silence while a capture device delivers nothing. WASAPI loopback stops calling back
@@ -25,7 +59,7 @@ struct Keeper {
 }
 
 impl Keeper {
-    fn start(tap: Arc<Mutex<AudioTap>>, last: Arc<AtomicU64>, sample_rate: f32, channels: usize) -> Self {
+    fn start(tap: Arc<TapCell>, last: Arc<AtomicU64>, sample_rate: f32, channels: usize) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let stop2 = stop.clone();
         let thread = std::thread::Builder::new()
@@ -46,9 +80,8 @@ impl Keeper {
                     if frames == 0 {
                         continue;
                     }
-                    fed_until = now;
-                    if let Ok(mut tap) = tap.lock() {
-                        tap.process(frames, channels, |_, _| 0.0, 0, |_, _| 0.0);
+                    if tap.try_with(|tap| tap.process(frames, channels, |_, _| 0.0, 0, |_, _| 0.0)).is_some() {
+                        fed_until = now;
                     }
                 }
             })
@@ -88,7 +121,7 @@ impl TestThread {
                     let due = (start.elapsed().as_secs_f64() * SR as f64) as u64;
                     while done + 256 <= due {
                         buf.clear();
-                        buf.extend((0..256).map(|_| gen.next()));
+                        buf.extend((0..256).map(|_| gen.sample()));
                         let b = &buf;
                         tap.process(256, 2, |ch, i| b[i][ch], 0, |_, _| 0.0);
                         done += 256;
@@ -134,17 +167,14 @@ fn device_name(d: &cpal::Device) -> String {
 fn find_device(devices: Vec<cpal::Device>, wanted: &str) -> Option<cpal::Device> {
     let names: Vec<String> = devices.iter().map(device_name).collect();
     let lower = wanted.to_lowercase();
-    let idx = names
-        .iter()
-        .position(|n| n == wanted)
-        .or_else(|| names.iter().position(|n| n.to_lowercase().contains(&lower)))?;
+    let idx = names.iter().position(|n| n == wanted).or_else(|| names.iter().position(|n| n.to_lowercase().contains(&lower)))?;
     devices.into_iter().nth(idx)
 }
 
 fn build_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
-    tap: Arc<Mutex<AudioTap>>,
+    tap: Arc<TapCell>,
     last: Arc<AtomicU64>,
     broken: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
@@ -162,9 +192,9 @@ where
                 return;
             }
             last.store(now_ms(), Ordering::Relaxed);
-            if let Ok(mut tap) = tap.lock() {
+            let _ = tap.try_with(|tap| {
                 tap.process(frames, used, |c, i| data[i * ch + c].to_sample::<f32>(), 0, |_, _| 0.0);
-            }
+            });
         },
         move |_err| broken.store(true, Ordering::Relaxed),
         None,
@@ -179,18 +209,23 @@ fn open_capture(loopback: bool, wanted: Option<&str>) -> Result<(Capture, Arc<So
             let list: Vec<_> = list.map(|l| l.collect()).unwrap_or_default();
             find_device(list, name).ok_or_else(|| format!("Device \"{name}\" not found"))?
         }
-        None => if loopback { host.default_output_device() } else { host.default_input_device() }
-            .ok_or_else(|| if loopback { "No output device".to_owned() } else { "No input device".to_owned() })?,
+        None => if loopback { host.default_output_device() } else { host.default_input_device() }.ok_or_else(|| {
+            if loopback {
+                "No output device".to_owned()
+            } else {
+                "No input device".to_owned()
+            }
+        })?,
     };
     let name = device_name(&device);
-    let supported = if loopback { device.default_output_config() } else { device.default_input_config() }
-        .map_err(|e| format!("{name}: {e}"))?;
+    let supported =
+        if loopback { device.default_output_config() } else { device.default_input_config() }.map_err(|e| format!("{name}: {e}"))?;
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
     let sr = config.sample_rate.0 as f32;
     let channels = (config.channels as usize).clamp(1, MAX_CHANNELS);
     let (tap, src) = AudioTap::new(sr, channels);
-    let tap = Arc::new(Mutex::new(tap));
+    let tap = Arc::new(TapCell::new(tap));
     let last = Arc::new(AtomicU64::new(now_ms()));
     let broken = Arc::new(AtomicBool::new(false));
     let (t, l, b) = (tap.clone(), last.clone(), broken.clone());
@@ -208,22 +243,8 @@ fn open_capture(loopback: bool, wanted: Option<&str>) -> Result<(Capture, Arc<So
     .map_err(|e| format!("{name}: {e}"))?;
     stream.play().map_err(|e| format!("{name}: {e}"))?;
     let keeper = Keeper::start(tap, last, sr, channels);
-    let label = format!(
-        "{}: {name}, {:.1} kHz, {} ch",
-        if loopback { "System audio" } else { "Input" },
-        sr / 1000.0,
-        config.channels
-    );
-    Ok((
-        Capture {
-            _stream: stream,
-            _keeper: keeper,
-            device: name,
-            broken,
-        },
-        src,
-        label,
-    ))
+    let label = format!("{}: {name}, {:.1} kHz, {} ch", if loopback { "System audio" } else { "Input" }, sr / 1000.0, config.channels);
+    Ok((Capture { _stream: stream, _keeper: keeper, device: name, broken }, src, label))
 }
 
 #[derive(Default)]
@@ -357,12 +378,8 @@ impl Audio {
                 if follows_default && self.last_check.elapsed() > Duration::from_secs(2) {
                     self.last_check = Instant::now();
                     let host = cpal::default_host();
-                    let current = if cfg.kind == SourceKind::System {
-                        host.default_output_device()
-                    } else {
-                        host.default_input_device()
-                    }
-                    .map(|d| device_name(&d));
+                    let current = if cfg.kind == SourceKind::System { host.default_output_device() } else { host.default_input_device() }
+                        .map(|d| device_name(&d));
                     if current.is_some_and(|n| n != c.device) {
                         self.open(cfg);
                     }

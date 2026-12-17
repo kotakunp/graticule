@@ -63,7 +63,7 @@ impl CurveState {
 
 pub struct OverlayCurve {
     pub name: String,
-    pub color: egui::Color32,
+    pub color: ecolor::Color32,
     pub state: CurveState,
     pub id: u64,
 }
@@ -140,15 +140,7 @@ impl SpectrumAnalyzer {
         }
     }
 
-    pub fn update(
-        &mut self,
-        h: &History,
-        s: &SpectrumSettings,
-        sr: f32,
-        dt: f32,
-        sidechain: bool,
-        peers: &[&PeerView],
-    ) {
+    pub fn update(&mut self, h: &History, s: &SpectrumSettings, sr: f32, dt: f32, sidechain: bool, peers: &[&PeerView]) {
         self.sample_rate = sr;
         let cfg = (s.fft_size, s.multi_resolution, s.window);
         if self.config != cfg {
@@ -202,19 +194,13 @@ impl SpectrumAnalyzer {
             p.peer.read_latest(n, &mut self.peer_buf);
             let buf = &self.peer_buf;
             let sig = signals.first().copied().unwrap_or(Signal::Mid);
-            self.peer_fft
-                .analyze(|k| buf[buf.len().saturating_sub(k)..].iter().map(move |f| sig.sample(*f)), psr, &mut self.raw);
+            self.peer_fft.analyze(|k| buf[buf.len().saturating_sub(k)..].iter().map(move |f| sig.sample(*f)), psr, &mut self.raw);
             self.post(s);
             let raw = std::mem::take(&mut self.raw);
             let idx = match self.peers.iter().position(|o| o.id == p.peer.id) {
                 Some(i) => i,
                 None => {
-                    self.peers.push(OverlayCurve {
-                        name: p.name.clone(),
-                        color: p.color,
-                        state: CurveState::default(),
-                        id: p.peer.id,
-                    });
+                    self.peers.push(OverlayCurve { name: p.name.clone(), color: p.color, state: CurveState::default(), id: p.peer.id });
                     self.peers.len() - 1
                 }
             };

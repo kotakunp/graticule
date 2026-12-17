@@ -2,6 +2,7 @@
 //! process registers here and continuously writes its latest audio into a small lock-free ring,
 //! so other instances can overlay its spectrum or waveform (even while its own editor is closed).
 
+use crate::lock;
 use atomic_float::AtomicF32;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -65,27 +66,23 @@ impl PeerShared {
     }
 
     pub fn name(&self) -> String {
-        self.name.lock().map(|n| n.clone()).unwrap_or_default()
+        lock(&self.name).clone()
     }
 
     pub fn set_name(&self, name: &str) {
-        if let Ok(mut n) = self.name.lock() {
-            if *n != name {
-                *n = name.to_owned();
-            }
+        let mut n = lock(&self.name);
+        if *n != name {
+            *n = name.to_owned();
         }
     }
 
-    pub fn color(&self) -> egui::Color32 {
+    pub fn color(&self) -> ecolor::Color32 {
         let c = self.color.load(Ordering::Relaxed);
-        egui::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
+        ecolor::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8)
     }
 
-    pub fn set_color(&self, c: egui::Color32) {
-        self.color.store(
-            ((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32,
-            Ordering::Relaxed,
-        );
+    pub fn set_color(&self, c: ecolor::Color32) {
+        self.color.store(((c.r() as u32) << 16) | ((c.g() as u32) << 8) | c.b() as u32, Ordering::Relaxed);
     }
 }
 
@@ -108,19 +105,16 @@ pub fn register(name: &str) -> Arc<PeerShared> {
         write: AtomicUsize::new(0),
         last_active_ms: AtomicU64::new(0),
     });
-    if let Ok(mut reg) = registry().lock() {
-        reg.retain(|w| w.strong_count() > 0);
-        reg.push(Arc::downgrade(&peer));
-    }
+    let mut reg = lock(registry());
+    reg.retain(|w| w.strong_count() > 0);
+    reg.push(Arc::downgrade(&peer));
+    drop(reg);
     peer
 }
 
 /// All live instances, in registration order.
 pub fn peers() -> Vec<Arc<PeerShared>> {
-    registry()
-        .lock()
-        .map(|reg| reg.iter().filter_map(|w| w.upgrade()).collect())
-        .unwrap_or_default()
+    lock(registry()).iter().filter_map(|w| w.upgrade()).collect()
 }
 
 #[cfg(test)]

@@ -96,20 +96,25 @@ impl Default for WindowConfig {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub const CONFIG_VERSION: u32 = 1;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
+    pub version: u32,
     pub settings: VizSettings,
     pub source: SourceConfig,
     pub window: WindowConfig,
 }
 
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self { version: CONFIG_VERSION, settings: VizSettings::default(), source: SourceConfig::default(), window: WindowConfig::default() }
+    }
+}
+
 pub fn sanitize_profile(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' || c == ' ' { c } else { '_' })
-        .collect();
-    let s = s.trim().to_owned();
+    let s = presets::sanitize_file_stem(name, "");
     if s.is_empty() {
         "default".to_owned()
     } else {
@@ -139,30 +144,47 @@ impl AppConfig {
     }
 
     fn fresh() -> Self {
-        Self {
-            settings: presets::default_settings(),
-            ..Default::default()
-        }
+        Self { settings: presets::default_settings(), ..Default::default() }
     }
 
     pub fn save(&self, profile: &str) -> Result<(), String> {
         let path = config_path(profile);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
         let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        presets::write_atomic(&path, text.as_bytes())
     }
+}
+
+/// Applies the fields the user changed during this session (`current != effective`) onto the
+/// saved profile (`base`), leaving session-only command-line overrides out of the saved file.
+pub fn merge_session(base: &AppConfig, effective: &AppConfig, current: &AppConfig) -> AppConfig {
+    let (Ok(mut b), Ok(e), Ok(c)) = (serde_json::to_value(base), serde_json::to_value(effective), serde_json::to_value(current)) else {
+        return current.clone();
+    };
+    merge_value(&mut b, &e, &c);
+    serde_json::from_value::<AppConfig>(b).unwrap_or_else(|_| current.clone())
+}
+
+fn merge_value(base: &mut serde_json::Value, effective: &serde_json::Value, current: &serde_json::Value) {
+    if current == effective {
+        return;
+    }
+    if let (Some(b), Some(e), Some(c)) = (base.as_object_mut(), effective.as_object(), current.as_object()) {
+        for (k, cv) in c {
+            match (b.get_mut(k), e.get(k)) {
+                (Some(bv), Some(ev)) => merge_value(bv, ev, cv),
+                _ => {
+                    b.insert(k.clone(), cv.clone());
+                }
+            }
+        }
+        return;
+    }
+    *base = current.clone();
 }
 
 /// Picks a profile name that has no saved config yet ("window 2", "window 3", ...).
 pub fn next_free_profile() -> String {
-    (2..1000)
-        .map(|i| format!("window {i}"))
-        .find(|p| !config_path(p).exists())
-        .unwrap_or_else(|| "window".to_owned())
+    (2..1000).map(|i| format!("window {i}")).find(|p| !config_path(p).exists()).unwrap_or_else(|| "window".to_owned())
 }
 
 pub fn list_profiles() -> Vec<String> {
@@ -205,5 +227,43 @@ mod tests {
     fn profile_names_are_safe() {
         assert_eq!(sanitize_profile("../evil"), "___evil");
         assert_eq!(sanitize_profile("  "), "default");
+        assert_eq!(sanitize_profile("CON"), "_CON");
+        assert_eq!(sanitize_profile("nul"), "_nul");
+        assert_eq!(sanitize_profile("COM1"), "_COM1");
+        assert_eq!(sanitize_profile("LPT9"), "_LPT9");
+        assert_eq!(sanitize_profile("COM10"), "COM10");
+    }
+
+    #[test]
+    fn config_has_schema_version() {
+        let c = AppConfig::default();
+        assert_eq!(c.version, CONFIG_VERSION);
+        let back: AppConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(back.version, CONFIG_VERSION);
+        let text = serde_json::to_string(&c).unwrap();
+        assert!(text.contains("\"version\":1"));
+    }
+
+    #[test]
+    fn session_merge_keeps_cli_overrides_session_only() {
+        let base = AppConfig::default();
+        let mut effective = base.clone();
+        effective.settings.layout.kind = graticule_core::settings::LayoutKind::Grid;
+        effective.source.kind = SourceKind::Test;
+        effective.window.size = [900.0, 500.0];
+        effective.window.start_fullscreen = true;
+        effective.settings.general.zoom = 1.5;
+        let mut current = effective.clone();
+        current.window.borderless = true;
+        current.settings.general.zoom = 2.0;
+
+        let merged = merge_session(&base, &effective, &current);
+        assert!(merged.window.borderless);
+        assert_eq!(merged.settings.general.zoom, 2.0);
+        // CLI overrides the user did not touch stay out of the saved profile.
+        assert_eq!(merged.settings.layout.kind, base.settings.layout.kind);
+        assert_eq!(merged.source.kind, base.source.kind);
+        assert_eq!(merged.window.size, base.window.size);
+        assert!(!merged.window.start_fullscreen);
     }
 }

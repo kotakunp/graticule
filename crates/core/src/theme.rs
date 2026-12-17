@@ -1,4 +1,4 @@
-use egui::Color32;
+use ecolor::Color32;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -28,14 +28,7 @@ impl ColorMap {
         let n = colors.len().max(2) - 1;
         Self {
             name: name.to_owned(),
-            stops: colors
-                .iter()
-                .enumerate()
-                .map(|(i, &c)| ColorStop {
-                    pos: i as f32 / n as f32,
-                    color: hex(c),
-                })
-                .collect(),
+            stops: colors.iter().enumerate().map(|(i, &c)| ColorStop { pos: i as f32 / n as f32, color: hex(c) }).collect(),
         }
     }
 
@@ -65,8 +58,7 @@ impl ColorMap {
     }
 
     pub fn sort(&mut self) {
-        self.stops
-            .sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
+        self.stops.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
     }
 
     pub fn builtins() -> Vec<ColorMap> {
@@ -75,10 +67,7 @@ impl ColorMap {
                 "Inferno",
                 &[0x000004, 0x1b0c41, 0x4a0c6b, 0x781c6d, 0xa52c60, 0xcf4446, 0xed6925, 0xfb9b06, 0xf7d13d, 0xfcffa4],
             ),
-            Self::from_hex(
-                "Magma",
-                &[0x000004, 0x180f3d, 0x440f76, 0x721f81, 0x9e2f7f, 0xcd4071, 0xf1605d, 0xfd9668, 0xfeca8d, 0xfcfdbf],
-            ),
+            Self::from_hex("Magma", &[0x000004, 0x180f3d, 0x440f76, 0x721f81, 0x9e2f7f, 0xcd4071, 0xf1605d, 0xfd9668, 0xfeca8d, 0xfcfdbf]),
             Self::from_hex(
                 "Viridis",
                 &[0x440154, 0x482878, 0x3e4989, 0x31688e, 0x26828e, 0x1f9e89, 0x35b779, 0x6ece58, 0xb5de2b, 0xfde725],
@@ -86,8 +75,8 @@ impl ColorMap {
             Self::from_hex(
                 "Turbo",
                 &[
-                    0x30123b, 0x4145ab, 0x4675ed, 0x39a2fc, 0x1bcfd4, 0x24eca6, 0x61fc6c, 0xa4fc3b, 0xd1e834, 0xf3c63a,
-                    0xfe9b2d, 0xf36315, 0xd93806, 0xb11901, 0x7a0402,
+                    0x30123b, 0x4145ab, 0x4675ed, 0x39a2fc, 0x1bcfd4, 0x24eca6, 0x61fc6c, 0xa4fc3b, 0xd1e834, 0xf3c63a, 0xfe9b2d, 0xf36315,
+                    0xd93806, 0xb11901, 0x7a0402,
                 ],
             ),
             Self::from_hex("Classic", &[0x05070a, 0x0a2a40, 0x0f6b8f, 0x27b3d6, 0x9fe8ff, 0xffffff]),
@@ -104,10 +93,7 @@ impl ColorMap {
     }
 
     pub fn builtin(name: &str) -> ColorMap {
-        Self::builtins()
-            .into_iter()
-            .find(|m| m.name == name)
-            .unwrap_or_else(|| Self::builtins().remove(0))
+        Self::builtins().into_iter().find(|m| m.name == name).unwrap_or_else(|| Self::builtins().remove(0))
     }
 }
 
@@ -482,10 +468,8 @@ impl Theme {
     }
 
     pub fn phosphor() -> Self {
-        let mut t = Self::make(
-            "Phosphor", 0x030604, 0x07100a, 0x183322, 0x0c2214, 0x174a28, 0xbaf7c8, 0x4f8f5f, 0x39ff7a, 0xffb000,
-            0x4de8ff,
-        );
+        let mut t =
+            Self::make("Phosphor", 0x030604, 0x07100a, 0x183322, 0x0c2214, 0x174a28, 0xbaf7c8, 0x4f8f5f, 0x39ff7a, 0xffb000, 0x4de8ff);
         t.good = hex(0x39ff7a);
         t.warn = hex(0xffb000);
         t.bad = hex(0xff4a3d);
@@ -500,10 +484,8 @@ impl Theme {
     }
 
     pub fn neon() -> Self {
-        let mut t = Self::make(
-            "Neon Ink", 0x06060c, 0x0e0f1a, 0x1f2236, 0x161929, 0x262b45, 0xeceefa, 0x7e84aa, 0x8a6cff, 0x00d4ff,
-            0xff4fa3,
-        );
+        let mut t =
+            Self::make("Neon Ink", 0x06060c, 0x0e0f1a, 0x1f2236, 0x161929, 0x262b45, 0xeceefa, 0x7e84aa, 0x8a6cff, 0x00d4ff, 0xff4fa3);
         t.good = hex(0x2fe0b4);
         t.warn = hex(0xffc857);
         t.bad = hex(0xff4d6d);
@@ -518,10 +500,8 @@ impl Theme {
     }
 
     pub fn console() -> Self {
-        let mut t = Self::make(
-            "Console", 0x15120e, 0x1d1915, 0x3b342b, 0x2a251f, 0x3e372d, 0xefe6d2, 0x9c917c, 0xf2a93b, 0xe8dcc0,
-            0xd2553f,
-        );
+        let mut t =
+            Self::make("Console", 0x15120e, 0x1d1915, 0x3b342b, 0x2a251f, 0x3e372d, 0xefe6d2, 0x9c917c, 0xf2a93b, 0xe8dcc0, 0xd2553f);
         t.good = hex(0x9ccc4a);
         t.warn = hex(0xf2a93b);
         t.bad = hex(0xe4402c);
@@ -536,10 +516,8 @@ impl Theme {
     }
 
     pub fn editorial() -> Self {
-        let mut t = Self::make(
-            "Editorial", 0xeeeae1, 0xf6f3ec, 0x141414, 0xdcd6ca, 0xb5ad9e, 0x121212, 0x6d675d, 0x121212, 0xff4a1c,
-            0x8a8378,
-        );
+        let mut t =
+            Self::make("Editorial", 0xeeeae1, 0xf6f3ec, 0x141414, 0xdcd6ca, 0xb5ad9e, 0x121212, 0x6d675d, 0x121212, 0xff4a1c, 0x8a8378);
         t.good = hex(0x2a2a2a);
         t.warn = hex(0xff8a3d);
         t.bad = hex(0xff3d00);
@@ -571,19 +549,15 @@ impl Theme {
     }
 
     pub fn builtins() -> Vec<Theme> {
-        let mut light = Self::make(
-            "Light", 0xe9ebef, 0xf8f9fb, 0xcfd3db, 0xe2e5ea, 0xc9ced8, 0x1c1f26, 0x6b7280, 0x0a84ff, 0xff7a00,
-            0x8e44ef,
-        );
+        let mut light =
+            Self::make("Light", 0xe9ebef, 0xf8f9fb, 0xcfd3db, 0xe2e5ea, 0xc9ced8, 0x1c1f26, 0x6b7280, 0x0a84ff, 0xff7a00, 0x8e44ef);
         light.good = hex(0x1fa34a);
         light.warn = hex(0xd99a00);
         light.band_low = hex(0xe03131);
         light.band_mid = hex(0x2f9e44);
         light.band_high = hex(0x1c7ed6);
-        let mut mono = Self::make(
-            "Mono", 0x0a0a0a, 0x141414, 0x262626, 0x1f1f1f, 0x333333, 0xf0f0f0, 0x8a8a8a, 0xffffff, 0xb0b0b0,
-            0x808080,
-        );
+        let mut mono =
+            Self::make("Mono", 0x0a0a0a, 0x141414, 0x262626, 0x1f1f1f, 0x333333, 0xf0f0f0, 0x8a8a8a, 0xffffff, 0xb0b0b0, 0x808080);
         mono.band_low = hex(0x9a9a9a);
         mono.band_mid = hex(0xcfcfcf);
         mono.band_high = hex(0xffffff);
@@ -593,22 +567,10 @@ impl Theme {
             Self::console(),
             Self::editorial(),
             Self::editorial_night(),
-            Self::make(
-                "Dark", 0x0c0d11, 0x14161c, 0x242730, 0x1e2129, 0x2e323e, 0xd6dae3, 0x767d8c, 0x5ac8fa, 0xff9f43,
-                0xaf82ff,
-            ),
-            Self::make(
-                "Midnight", 0x05080f, 0x0b1120, 0x18223a, 0x121a2e, 0x1f2b48, 0xd8e2f5, 0x6f7f9e, 0x4f8cff, 0x00e0c6,
-                0xc77dff,
-            ),
-            Self::make(
-                "Synthwave", 0x0d0221, 0x170a33, 0x2d1458, 0x241046, 0x3a1d6e, 0xf5e9ff, 0x9a85c2, 0xff2a6d, 0x05d9e8,
-                0xffd319,
-            ),
-            Self::make(
-                "Forest", 0x070c09, 0x0f1712, 0x1d2b22, 0x17231b, 0x24372a, 0xe0eadf, 0x7d917f, 0x8cc63f, 0xf2b134,
-                0x57c4a5,
-            ),
+            Self::make("Dark", 0x0c0d11, 0x14161c, 0x242730, 0x1e2129, 0x2e323e, 0xd6dae3, 0x767d8c, 0x5ac8fa, 0xff9f43, 0xaf82ff),
+            Self::make("Midnight", 0x05080f, 0x0b1120, 0x18223a, 0x121a2e, 0x1f2b48, 0xd8e2f5, 0x6f7f9e, 0x4f8cff, 0x00e0c6, 0xc77dff),
+            Self::make("Synthwave", 0x0d0221, 0x170a33, 0x2d1458, 0x241046, 0x3a1d6e, 0xf5e9ff, 0x9a85c2, 0xff2a6d, 0x05d9e8, 0xffd319),
+            Self::make("Forest", 0x070c09, 0x0f1712, 0x1d2b22, 0x17231b, 0x24372a, 0xe0eadf, 0x7d917f, 0x8cc63f, 0xf2b134, 0x57c4a5),
             mono,
             light,
         ]

@@ -16,7 +16,7 @@ pub enum TraceKind {
 pub struct Trace {
     pub kind: TraceKind,
     pub label: String,
-    pub color: Option<egui::Color32>,
+    pub color: Option<ecolor::Color32>,
     /// (min, max) per point; equal unless the window is wider than the point count.
     pub points: Vec<[f32; 2]>,
 }
@@ -193,13 +193,7 @@ impl ScopeAnalyzer {
                 kind: TraceKind::Peer(p.peer.id),
                 label: p.name.clone(),
                 color: Some(p.color),
-                points: sample_trace(&shifted, self.envelope, |k| {
-                    if k < len {
-                        primary.sample(buf[len - 1 - k])
-                    } else {
-                        0.0
-                    }
-                }),
+                points: sample_trace(&shifted, self.envelope, |k| if k < len { primary.sample(buf[len - 1 - k]) } else { 0.0 }),
             });
         }
         self.positions = positions;
@@ -274,11 +268,8 @@ fn sample_trace(positions: &[f64], envelope: bool, get: impl Fn(usize) -> f32) -
             let y3 = get(i + 2);
             let t2 = t * t;
             let t3 = t2 * t;
-            let v = 0.5
-                * ((2.0 * y1)
-                    + (-y0 + y2) * t
-                    + (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3) * t2
-                    + (-y0 + 3.0 * y1 - 3.0 * y2 + y3) * t3);
+            let v =
+                0.5 * ((2.0 * y1) + (-y0 + y2) * t + (2.0 * y0 - 5.0 * y1 + 4.0 * y2 - y3) * t2 + (-y0 + 3.0 * y1 - 3.0 * y2 + y3) * t3);
             out.push([v, v]);
         }
     }

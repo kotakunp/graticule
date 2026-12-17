@@ -13,6 +13,7 @@ authors = ["Graticule"]
 nih_plug = { git = "https://github.com/robbert-vdh/nih-plug.git", features = ["assert_process_allocs"] }
 nih_plug_egui = { git = "https://github.com/robbert-vdh/nih-plug.git" }
 egui = { version = "0.31", features = ["serde"] }
+ecolor = "0.31"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "wayland", "x11"] }
 atomic_float = "1"
 realfft = "3"

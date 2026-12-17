@@ -42,7 +42,13 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
     }
     if an.beat_mode {
         let beats = s.beats.max(0.0625);
-        let subdiv = if beats <= 1.0 { 4.0 } else if beats <= 4.0 { 1.0 } else { 0.25 };
+        let subdiv = if beats <= 1.0 {
+            4.0
+        } else if beats <= 4.0 {
+            1.0
+        } else {
+            0.25
+        };
         let n = (beats * subdiv).round().max(1.0) as usize;
         for k in 0..=n {
             let x = plot.left() + k as f32 / n as f32 * plot.width();
@@ -188,7 +194,15 @@ pub fn menu(ui: &mut Ui, mc: &mut ModuleCtx) {
         }
         Trigger::Beat => {
             ui.menu_button("Length", |ui| {
-                for (b, l) in [(0.25f32, "1/16 note"), (0.5, "1/8 note"), (1.0, "1 beat"), (2.0, "2 beats"), (4.0, "1 bar (4/4)"), (8.0, "2 bars"), (16.0, "4 bars")] {
+                for (b, l) in [
+                    (0.25f32, "1/16 note"),
+                    (0.5, "1/8 note"),
+                    (1.0, "1 beat"),
+                    (2.0, "2 beats"),
+                    (4.0, "1 bar (4/4)"),
+                    (8.0, "2 bars"),
+                    (16.0, "4 bars"),
+                ] {
                     ui.radio_value(&mut s.beats, b, l);
                 }
             });

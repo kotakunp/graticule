@@ -2049,6 +2049,7 @@ dependencies = [
  "chrono",
  "dirs",
  "drag",
+ "ecolor",
  "egui",
  "hound",
  "raw-window-handle 0.6.2",

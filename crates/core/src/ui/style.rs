@@ -57,11 +57,7 @@ pub fn definitions(fonts: [FontChoice; 4]) -> FontDefinitions {
     let mut add = |name: &str, f: Option<Face>, fallback: &[String]| -> Vec<String> {
         let mut list = Vec::new();
         if let Some(f) = f {
-            let data = FontData::from_static(f.bytes).tweak(FontTweak {
-                scale: f.scale,
-                y_offset_factor: f.y,
-                ..Default::default()
-            });
+            let data = FontData::from_static(f.bytes).tweak(FontTweak { scale: f.scale, y_offset_factor: f.y, ..Default::default() });
             d.font_data.insert(name.to_owned(), Arc::new(data));
             list.push(name.to_owned());
         }
@@ -93,12 +89,9 @@ mod tests {
     fn every_style_defines_all_families() {
         for &skin in Skin::ALL {
             let d = definitions(skin.look().fonts());
-            for fam in [
-                FontFamily::Proportional,
-                FontFamily::Monospace,
-                FontFamily::Name(DISPLAY.into()),
-                FontFamily::Name(NUMERALS.into()),
-            ] {
+            for fam in
+                [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(DISPLAY.into()), FontFamily::Name(NUMERALS.into())]
+            {
                 let list = d.families.get(&fam).expect("family");
                 assert!(!list.is_empty());
                 assert!(list.iter().all(|n| d.font_data.contains_key(n)), "{skin:?} {fam:?}");
@@ -110,7 +103,9 @@ mod tests {
     fn every_font_loads() {
         for &f in FontChoice::ALL {
             let fonts = egui::epaint::text::Fonts::new(1.0, 1024, definitions([f; 4]));
-            for fam in [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(DISPLAY.into()), FontFamily::Name(NUMERALS.into())] {
+            for fam in
+                [FontFamily::Proportional, FontFamily::Monospace, FontFamily::Name(DISPLAY.into()), FontFamily::Name(NUMERALS.into())]
+            {
                 let g = fonts.layout_no_wrap("Ag0-.".into(), egui::FontId::new(14.0, fam), egui::Color32::WHITE);
                 assert!(g.size().x > 1.0, "{f:?}");
             }

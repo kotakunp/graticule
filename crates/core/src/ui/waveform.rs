@@ -212,7 +212,13 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
                 let x = if s.loop_mode { plot.left() + t / span * plot.width() } else { plot.right() - t / span * plot.width() };
                 p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], stroke(1.0, with_alpha(pal.text, 0.08)));
                 let label = if s.loop_mode { format!("{t:.2}s") } else { format!("-{t:.1}s") };
-                draw::small(&p, pos2(x, tc_y), if t == 0.0 && !s.loop_mode { Align2::RIGHT_TOP } else { Align2::CENTER_TOP }, label, pal.dim);
+                draw::small(
+                    &p,
+                    pos2(x, tc_y),
+                    if t == 0.0 && !s.loop_mode { Align2::RIGHT_TOP } else { Align2::CENTER_TOP },
+                    label,
+                    pal.dim,
+                );
                 t += step;
             }
         }
@@ -229,11 +235,8 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
                 let i = ((pos.x - plot.left()) as usize).min(merged.len().saturating_sub(1));
                 p.line_segment([pos2(pos.x, plot.top()), pos2(pos.x, plot.bottom())], stroke(1.0, with_alpha(pal.text, 0.3)));
                 let frac = (pos.x - plot.left()) / plot.width();
-                let mut text = if s.loop_mode {
-                    format!("{:.3} s into loop", frac * span)
-                } else {
-                    format!("-{:.3} s", (1.0 - frac) * span)
-                };
+                let mut text =
+                    if s.loop_mode { format!("{:.3} s into loop", frac * span) } else { format!("-{:.3} s", (1.0 - frac) * span) };
                 if let Some(Some(c)) = merged.get(i) {
                     if c.beat.is_finite() {
                         let bar = (c.beat / bpb).floor() as i64 + 1;

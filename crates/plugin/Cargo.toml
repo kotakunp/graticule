@@ -8,9 +8,6 @@ description = "Graticule audio visualizer plugin suite"
 [lib]
 crate-type = ["cdylib", "lib"]
 
-[features]
-demo = []
-
 [dependencies]
 nih_plug.workspace = true
 nih_plug_egui.workspace = true

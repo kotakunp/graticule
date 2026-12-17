@@ -138,10 +138,7 @@ impl Default for MonitorShared {
 
 impl MonitorShared {
     pub fn mode(&self) -> ListenMode {
-        ListenMode::ALL
-            .get(self.mode.load(Ordering::Relaxed) as usize)
-            .copied()
-            .unwrap_or(ListenMode::Stereo)
+        ListenMode::ALL.get(self.mode.load(Ordering::Relaxed) as usize).copied().unwrap_or(ListenMode::Stereo)
     }
 
     pub fn set_mode(&self, mode: ListenMode) {
@@ -150,9 +147,7 @@ impl MonitorShared {
     }
 
     pub fn is_active(&self) -> bool {
-        self.mode() != ListenMode::Stereo
-            || self.audition.load(Ordering::Relaxed)
-            || self.gain_enabled.load(Ordering::Relaxed)
+        self.mode() != ListenMode::Stereo || self.audition.load(Ordering::Relaxed) || self.gain_enabled.load(Ordering::Relaxed)
     }
 }
 
@@ -417,19 +412,13 @@ impl AudioTap {
         }
 
         for ch in 0..MAX_CHANNELS {
-            let (p, r) = if ch < channels {
-                (gain_to_db(self.peak[ch]), gain_to_db(self.mean_sq[ch].max(0.0).sqrt()))
-            } else {
-                (-200.0, -200.0)
-            };
+            let (p, r) =
+                if ch < channels { (gain_to_db(self.peak[ch]), gain_to_db(self.mean_sq[ch].max(0.0).sqrt())) } else { (-200.0, -200.0) };
             shared.meters.peak[ch].store(p, Ordering::Relaxed);
             shared.meters.rms[ch].store(r, Ordering::Relaxed);
         }
         let denom = (self.corr[1] * self.corr[2]).sqrt();
-        shared.meters.correlation.store(
-            if denom > 1e-12 { (self.corr[0] / denom).clamp(-1.0, 1.0) } else { 0.0 },
-            Ordering::Relaxed,
-        );
+        shared.meters.correlation.store(if denom > 1e-12 { (self.corr[0] / denom).clamp(-1.0, 1.0) } else { 0.0 }, Ordering::Relaxed);
 
         let tr = &shared.transport;
         tr.available.store(t.available, Ordering::Relaxed);
@@ -460,15 +449,14 @@ impl AudioTap {
         let m = &self.shared.monitor;
         let mode = m.mode();
         let audition = m.audition.load(Ordering::Relaxed);
-        let gain_target = if m.gain_enabled.load(Ordering::Relaxed) {
-            db_to_gain(m.gain_db.load(Ordering::Relaxed).clamp(-60.0, 24.0))
-        } else {
-            1.0
-        };
+        let gain_target =
+            if m.gain_enabled.load(Ordering::Relaxed) { db_to_gain(m.gain_db.load(Ordering::Relaxed).clamp(-60.0, 24.0)) } else { 1.0 };
         let st = &mut self.monitor;
         let target = MonitorState::target_matrix(mode);
         let wet_target = if audition { 1.0 } else { 0.0 };
-        let idle = st.matrix == [1.0, 0.0, 0.0, 1.0] && target == st.matrix && st.wet == 0.0
+        let idle = st.matrix == [1.0, 0.0, 0.0, 1.0]
+            && target == st.matrix
+            && st.wet == 0.0
             && !audition
             && (st.gain - 1.0).abs() < 1e-6
             && gain_target == 1.0;
@@ -544,10 +532,7 @@ pub fn downmix(f: &[f32]) -> (f32, f32) {
         5 => (f[0] + K * f[2] + K * f[3], f[1] + K * f[2] + K * f[4]),
         6 => (f[0] + K * f[2] + K * f[4], f[1] + K * f[2] + K * f[5]),
         7 => (f[0] + K * f[2] + K * f[4] + 0.5 * f[6], f[1] + K * f[2] + K * f[5] + 0.5 * f[6]),
-        _ => (
-            f[0] + K * f[2] + K * f[4] + K * f[6],
-            f[1] + K * f[2] + K * f[5] + K * f[7],
-        ),
+        _ => (f[0] + K * f[2] + K * f[4] + K * f[6], f[1] + K * f[2] + K * f[5] + K * f[7]),
     }
 }
 

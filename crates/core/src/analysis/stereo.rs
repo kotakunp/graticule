@@ -165,9 +165,8 @@ impl StereoAnalyzer {
                 // Angle from the mid axis; fold the back half onto the front (phase-inverted).
                 let mut ang = sd.atan2(m.abs()); // -pi/2..pi/2, positive = left
                 ang = -ang;
-                let bin = (((ang / std::f32::consts::PI) + 0.5) * (POLAR_BINS - 1) as f32)
-                    .round()
-                    .clamp(0.0, (POLAR_BINS - 1) as f32) as usize;
+                let bin =
+                    (((ang / std::f32::consts::PI) + 0.5) * (POLAR_BINS - 1) as f32).round().clamp(0.0, (POLAR_BINS - 1) as f32) as usize;
                 acc[bin] = acc[bin].max(amp);
             }
             let fall = 20.0 * dt;

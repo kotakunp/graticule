@@ -97,11 +97,7 @@ fn draw_curve(p: &Painter, pal: &Pal, s: &SpectrumSettings, cols: &Columns, vals
         SpectrumStyle::ColorMapped => {
             let map = &s.color_map;
             let range = (s.max_db - s.min_db).max(1.0);
-            let colored: Vec<(Pos2, Color32)> = pts
-                .iter()
-                .zip(vals)
-                .map(|(pt, v)| (*pt, map.eval((v - s.min_db) / range)))
-                .collect();
+            let colored: Vec<(Pos2, Color32)> = pts.iter().zip(vals).map(|(pt, v)| (*pt, map.eval((v - s.min_db) / range))).collect();
             if fill {
                 p.add(draw::fill_under_colored(&colored, plot.bottom(), with_alpha(map.eval(0.0), 0.0)));
             }
@@ -229,9 +225,7 @@ fn draw_radial(p: &Painter, pal: &Pal, s: &SpectrumSettings, axis: &FreqAxis, re
     let outline: Vec<Pos2> = vals.iter().enumerate().map(|(i, &v)| pt(i, v)).collect();
     draw::trace(p, pal, outline, pal.line, pal.primary);
     if s.peak_hold && peak.len() == GRID_N {
-        let pk: Vec<Pos2> = (0..=n)
-            .map(|i| pt(i, grid_sample(peak, axis.from_t(i as f32 / n as f32))))
-            .collect();
+        let pk: Vec<Pos2> = (0..=n).map(|i| pt(i, grid_sample(peak, axis.from_t(i as f32 / n as f32)))).collect();
         p.add(Shape::line(pk, stroke(1.0, with_alpha(pal.text, 0.4))));
     }
     for (f, major) in axis.ticks() {
@@ -257,7 +251,14 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
         &p,
         rect,
         pal,
-        &format!("SPECTRUM  ·  {}  ·  FFT {}{}  ·  {:+.1} dB/oct{}", s.channels.label(), an.fft_size(), if s.multi_resolution { " MR" } else { "" }, s.slope, smooth),
+        &format!(
+            "SPECTRUM  ·  {}  ·  FFT {}{}  ·  {:+.1} dB/oct{}",
+            s.channels.label(),
+            an.fft_size(),
+            if s.multi_resolution { " MR" } else { "" },
+            s.slope,
+            smooth
+        ),
     );
     let axis = FreqAxis::new(s.freq_scale, s.min_freq, s.max_freq.min(sr * 0.5));
     let piano_h = if s.piano { 16.0 } else { 0.0 };
@@ -277,10 +278,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
     let mirrored = s.style == SpectrumStyle::Mirrored;
     let (plot_a, plot_b) = if mirrored {
         let h = plot.height() / 2.0;
-        (
-            Rect::from_min_max(plot.min, pos2(plot.right(), plot.top() + h)),
-            Rect::from_min_max(pos2(plot.left(), plot.top() + h), plot.max),
-        )
+        (Rect::from_min_max(plot.min, pos2(plot.right(), plot.top() + h)), Rect::from_min_max(pos2(plot.left(), plot.top() + h), plot.max))
     } else {
         (plot, plot)
     };
@@ -317,11 +315,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
     }
 
     // Masking: where this signal and the reference are both present at similar levels.
-    let masking_ref = an
-        .sidechain
-        .as_ref()
-        .map(|c| &c.live)
-        .or_else(|| an.peers.first().map(|o| &o.state.live));
+    let masking_ref = an.sidechain.as_ref().map(|c| &c.live).or_else(|| an.peers.first().map(|o| &o.state.live));
     let main_vals = an.curves.first().map(|c| cols.values(&c.live));
     if s.masking {
         if let (Some(other), Some(main)) = (masking_ref, &main_vals) {
@@ -334,7 +328,11 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
                 if a > floor && b > floor && d < s.masking_range_db {
                     let k = (1.0 - d / s.masking_range_db.max(0.1)) * 0.45;
                     let top = draw::db_to_y(a.max(b), s.min_db, s.max_db, plot_a);
-                    draw::add_rect(&mut mesh, Rect::from_min_max(pos2(cols.xs[i], top), pos2(cols.xs[i + 1], plot_a.bottom())), with_alpha(pal.bad, k));
+                    draw::add_rect(
+                        &mut mesh,
+                        Rect::from_min_max(pos2(cols.xs[i], top), pos2(cols.xs[i + 1], plot_a.bottom())),
+                        with_alpha(pal.bad, k),
+                    );
                 }
             }
             p.add(mesh);
@@ -373,10 +371,7 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
     if let (Some(t), true) = (&s.target, s.show_target) {
         if t.db.len() == GRID_N {
             let ts = sloped(t, &slope);
-            let reference = an
-                .curves
-                .first()
-                .map(|c| if s.average && c.average.len() == GRID_N { &c.average } else { &c.live });
+            let reference = an.curves.first().map(|c| if s.average && c.average.len() == GRID_N { &c.average } else { &c.live });
             let off = s.target_offset_db + if s.target_align { reference.map(|r| align_offset(r, &ts)).unwrap_or(0.0) } else { 0.0 };
             let ta: Vec<f32> = ts.iter().map(|d| d + off).collect();
             let v = cols.values(&ta);
@@ -421,7 +416,11 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
             for i in 0..v.len().saturating_sub(1) {
                 if v[i] > s.threshold_db {
                     let y = draw::db_to_y(v[i], s.min_db, s.max_db, plot_a);
-                    draw::add_rect(&mut mesh, Rect::from_min_max(pos2(cols.xs[i], y), pos2(cols.xs[i + 1], ty)), with_alpha(pal.warn, 0.45));
+                    draw::add_rect(
+                        &mut mesh,
+                        Rect::from_min_max(pos2(cols.xs[i], y), pos2(cols.xs[i + 1], ty)),
+                        with_alpha(pal.warn, 0.45),
+                    );
                 }
             }
             p.add(mesh);
@@ -513,7 +512,14 @@ pub fn draw(ui: &mut Ui, rect: Rect, resp: &Response, mc: &mut ModuleCtx) {
             p.rect_filled(Rect::from_min_max(pos2(x0, plot.top()), pos2(x1, plot.bottom())), 0.0, with_alpha(pal.primary, 0.18));
             let x = plot.left() + axis.to_t(f) * plot.width();
             p.line_segment([pos2(x, plot.top()), pos2(x, plot.bottom())], stroke(1.5, pal.primary));
-            draw::badge(&p, pos2(x, plot.top() + 4.0), Align2::CENTER_TOP, &format!("listening {}  Q {:.1}", fmt_freq_precise(f), q), pal.primary, Color32::BLACK);
+            draw::badge(
+                &p,
+                pos2(x, plot.top() + 4.0),
+                Align2::CENTER_TOP,
+                &format!("listening {}  Q {:.1}", fmt_freq_precise(f), q),
+                pal.primary,
+                Color32::BLACK,
+            );
         }
     }
 
@@ -589,7 +595,14 @@ pub fn menu(ui: &mut Ui, mc: &mut ModuleCtx) {
         }
     });
     ui.menu_button("Smoothing", |ui| {
-        for (v, l) in [(0.0f32, "Off"), (1.0 / 24.0, "1/24 octave"), (1.0 / 12.0, "1/12 octave"), (1.0 / 6.0, "1/6 octave"), (1.0 / 3.0, "1/3 octave"), (1.0, "1 octave")] {
+        for (v, l) in [
+            (0.0f32, "Off"),
+            (1.0 / 24.0, "1/24 octave"),
+            (1.0 / 12.0, "1/12 octave"),
+            (1.0 / 6.0, "1/6 octave"),
+            (1.0 / 3.0, "1/3 octave"),
+            (1.0, "1 octave"),
+        ] {
             ui.radio_value(&mut s.smoothing, v, l);
         }
     });
@@ -630,7 +643,13 @@ pub fn menu(ui: &mut Ui, mc: &mut ModuleCtx) {
             });
             ui.close_menu();
         }
-        let src = if s.average && c.average.len() == GRID_N { Some(&c.average) } else if c.live.len() == GRID_N { Some(&c.live) } else { None };
+        let src = if s.average && c.average.len() == GRID_N {
+            Some(&c.average)
+        } else if c.live.len() == GRID_N {
+            Some(&c.live)
+        } else {
+            None
+        };
         if let Some(src) = src {
             if ui.button(if s.average { "Use average as target" } else { "Use current spectrum as target" }).clicked() {
                 s.target = Some(Curve { name: "Captured".into(), db: unslope(src), visible: true, color: mc.pal.warn });
@@ -644,9 +663,8 @@ pub fn menu(ui: &mut Ui, mc: &mut ModuleCtx) {
             .add_filter("Audio", &["wav", "flac", "mp3", "ogg", "aif", "aiff", "m4a", "aac", "caf", "mkv"])
             .pick_file()
         {
-            mc.st.offline = Some(crate::tools::offline::Job::start(path));
+            mc.st.offline = Some(crate::tools::offline::Job::start_as_target(path));
             mc.st.toast("Analyzing reference... it becomes the target when done");
-            ui.ctx().data_mut(|d| d.insert_temp(Id::new("mb-target-from-job"), true));
         }
         ui.close_menu();
     }

@@ -54,15 +54,7 @@ pub struct SignalGen {
 
 impl SignalGen {
     pub fn new(kind: TestSignal, sample_rate: f32) -> Self {
-        Self {
-            kind,
-            sample_rate: sample_rate.max(1.0) as f64,
-            t: 0.0,
-            phase: 0.0,
-            kick_phase: 0.0,
-            seed: 0x1234_5678,
-            pink: [[0.0; 7]; 2],
-        }
+        Self { kind, sample_rate: sample_rate.max(1.0) as f64, t: 0.0, phase: 0.0, kick_phase: 0.0, seed: 0x1234_5678, pink: [[0.0; 7]; 2] }
     }
 
     fn noise(&mut self) -> f64 {
@@ -104,13 +96,10 @@ impl SignalGen {
         let chord: f64 = notes.iter().map(|f| (TAU * f * t).sin()).sum::<f64>() * 0.05;
         let chord_r: f64 = notes.iter().map(|f| (TAU * f * t + 0.6).sin()).sum::<f64>() * 0.05;
         let lead = (TAU * root * 4.0 * t + 3.0 * (TAU * 5.0 * t).sin()).sin() * 0.04;
-        [
-            kick + chord * (1.0 + 0.4 * lfo) + hat_l + lead * 0.6,
-            kick + chord_r * (1.0 - 0.4 * lfo) + hat_r + lead,
-        ]
+        [kick + chord * (1.0 + 0.4 * lfo) + hat_l + lead * 0.6, kick + chord_r * (1.0 - 0.4 * lfo) + hat_r + lead]
     }
 
-    pub fn next(&mut self) -> [f32; 2] {
+    pub fn sample(&mut self) -> [f32; 2] {
         let dt = 1.0 / self.sample_rate;
         let out = match self.kind {
             TestSignal::Music => self.music(),
@@ -157,7 +146,7 @@ mod tests {
     #[test]
     fn sine_level_is_minus_18() {
         let mut g = SignalGen::new(TestSignal::Sine1k, 48_000.0);
-        let peak = (0..48_000).map(|_| g.next()[0].abs()).fold(0.0f32, f32::max);
+        let peak = (0..48_000).map(|_| g.sample()[0].abs()).fold(0.0f32, f32::max);
         let db = 20.0 * peak.log10();
         assert!((db + 18.0).abs() < 0.05, "{db}");
     }
@@ -167,7 +156,7 @@ mod tests {
         let mut g = SignalGen::new(TestSignal::PinkNoise, 48_000.0);
         let mut sq = 0.0f64;
         for _ in 0..96_000 {
-            let x = g.next()[0] as f64;
+            let x = g.sample()[0] as f64;
             assert!(x.abs() < 1.0);
             sq += x * x;
         }
